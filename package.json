@@ -1,0 +1,40 @@
+{
+  "name": "dbenv",
+  "version": "0.1.0",
+  "description": "Run SQL against databases using credentials from your OS keychain, scoped by a .dbenv file in the current directory.",
+  "type": "module",
+  "bin": {
+    "dbenv": "./dist/dbenv"
+  },
+  "scripts": {
+    "dev": "bun run src/index.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "build": "bun build src/index.ts --compile --minify --outfile dist/dbenv",
+    "build:linux-x64": "bun build src/index.ts --compile --target=bun-linux-x64 --minify --outfile dist/dbenv-linux-x64",
+    "build:linux-arm64": "bun build src/index.ts --compile --target=bun-linux-arm64 --minify --outfile dist/dbenv-linux-arm64",
+    "build:darwin-x64": "bun build src/index.ts --compile --target=bun-darwin-x64 --minify --outfile dist/dbenv-darwin-x64",
+    "build:darwin-arm64": "bun build src/index.ts --compile --target=bun-darwin-arm64 --minify --outfile dist/dbenv-darwin-arm64",
+    "build:all": "bun run scripts/build-all.ts"
+  },
+  "dependencies": {
+    "smol-toml": "^1.3.1"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.4.0"
+  },
+  "engines": {
+    "bun": ">=1.1.0"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/ImSukh/dbenv",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ImSukh/dbenv.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ImSukh/dbenv/issues"
+  },
+  "keywords": ["sql", "database", "cli", "usql", "postgres", "mysql", "sqlite", "keychain"]
+}

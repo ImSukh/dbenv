@@ -1,0 +1,6 @@
+[test]
+# dbenv test config — force the in-memory keychain so tests never touch the OS keychain
+preload = []
+
+[install]
+exact = true
