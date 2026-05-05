@@ -2,7 +2,7 @@ import { loadConfig, saveConfig, validateConnectionName, type Connection } from 
 import { parseFlags } from "../dispatch.ts";
 import { defaultPort, normalizeDriver, SUPPORTED_DRIVERS } from "../drivers.ts";
 import { DbenvError } from "../errors.ts";
-import { activeKeychain } from "../keychain/index.ts";
+import { activeKeychain, envVarFor } from "../keychain/index.ts";
 import { prompt, promptPassword } from "../prompt.ts";
 import { runTest } from "./test.ts";
 
@@ -67,11 +67,22 @@ export async function runAdd(args: string[]): Promise<number> {
 
   cfg.connections[name] = conn;
   await saveConfig(cfg);
+  process.stdout.write(`✓ saved metadata for '${name}'\n`);
+
   if (password && password.length > 0) {
-    await activeKeychain().set(name, password);
+    try {
+      await activeKeychain().set(name, password);
+      process.stdout.write(`✓ stored password in keychain\n`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      process.stderr.write(`! keychain unavailable (${msg})\n`);
+      process.stderr.write(
+        `  metadata is saved. set ${envVarFor(name)}=<password> to authenticate without the keychain.\n`
+      );
+      // Don't fail the whole command — metadata persisted, env-var path still works.
+    }
   }
 
-  process.stdout.write(`✓ saved '${name}'\n`);
   if (!flags["no-test"]) {
     process.stdout.write(`testing connection...\n`);
     return await runTest([name]);

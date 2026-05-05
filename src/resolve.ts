@@ -33,12 +33,25 @@ export async function resolve(opts: ResolveOptions = {}): Promise<ResolvedConnec
     name = overrides.connection;
   }
 
-  const cfg = opts.config ?? (await loadConfig());
-  const conn = cfg.connections[name];
-  if (!conn) {
-    throw new DbenvError(
-      `connection '${name}' not registered. see: dbenv list   (register: dbenv add ${name})`
-    );
+  let conn: Connection;
+  if (overrides && overrides.driver !== undefined) {
+    // .dbenv carries an inline connection definition — skip connections.toml lookup.
+    conn = { driver: overrides.driver };
+    if (overrides.host !== undefined) conn.host = overrides.host;
+    if (overrides.port !== undefined) conn.port = overrides.port;
+    if (overrides.user !== undefined) conn.user = overrides.user;
+    if (overrides.database !== undefined) conn.database = overrides.database;
+    if (overrides.sslmode !== undefined) conn.sslmode = overrides.sslmode;
+    if (overrides.params !== undefined) conn.params = overrides.params;
+  } else {
+    const cfg = opts.config ?? (await loadConfig());
+    const found = cfg.connections[name];
+    if (!found) {
+      throw new DbenvError(
+        `connection '${name}' not registered. see: dbenv list   (register: dbenv add ${name})`
+      );
+    }
+    conn = found;
   }
 
   const password = await readPassword(name);

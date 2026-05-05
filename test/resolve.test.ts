@@ -74,4 +74,30 @@ describe("resolve", () => {
     });
     expect(r.password).toBeNull();
   });
+
+  test("inline .dbenv form skips connections.toml lookup", async () => {
+    setKeychainOverride(memoryKeychain);
+    await memoryKeychain.set("dbenv-test", "dbenv");
+    const cwd = mkDbenvDir(
+      `connection = "dbenv-test"
+driver = "postgres"
+host = "127.0.0.1"
+port = 55432
+user = "dbenv"
+database = "dbenv"
+sslmode = "disable"`
+    );
+    // Note: empty config — would have thrown "not registered" under the old behavior.
+    const r = await resolve({ cwd, config: { connections: {} } });
+    expect(r.name).toBe("dbenv-test");
+    expect(r.conn).toEqual({
+      driver: "postgres",
+      host: "127.0.0.1",
+      port: 55432,
+      user: "dbenv",
+      database: "dbenv",
+      sslmode: "disable",
+    });
+    expect(r.password).toBe("dbenv");
+  });
 });

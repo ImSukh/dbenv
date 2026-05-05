@@ -46,4 +46,49 @@ describe("parseDbenvText", () => {
     // If users want comments, they should use TOML form.
     expect(parseDbenvText("myconn")).toEqual({ connection: "myconn" });
   });
+
+  test("inline driver+host+port form (self-contained)", () => {
+    const r = parseDbenvText(
+      `connection = "dbenv-test"
+driver = "postgres"
+host = "127.0.0.1"
+port = 55432
+user = "dbenv"
+database = "dbenv"
+sslmode = "disable"`
+    );
+    expect(r).toEqual({
+      connection: "dbenv-test",
+      driver: "postgres",
+      host: "127.0.0.1",
+      port: 55432,
+      user: "dbenv",
+      database: "dbenv",
+      sslmode: "disable",
+    });
+  });
+
+  test("inline driver normalizes aliases", () => {
+    const r = parseDbenvText(`connection = "x"\ndriver = "postgresql"`);
+    expect(r?.driver).toBe("postgres");
+  });
+
+  test("inline unsupported driver throws", () => {
+    expect(() =>
+      parseDbenvText(`connection = "x"\ndriver = "sqlite3"`)
+    ).toThrow(/sqlite3.*not supported/);
+  });
+
+  test("inline non-integer port throws", () => {
+    expect(() =>
+      parseDbenvText(`connection = "x"\ndriver = "postgres"\nport = 55432.5`)
+    ).toThrow(/port.*integer/);
+  });
+
+  test("inline params table", () => {
+    const r = parseDbenvText(
+      `connection = "x"\ndriver = "postgres"\n[params]\napplication_name = "dev"`
+    );
+    expect(r?.params).toEqual({ application_name: "dev" });
+  });
 });

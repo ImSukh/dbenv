@@ -1,0 +1,7 @@
+connection = "dbenv-test"
+driver = "postgres"
+host = "127.0.0.1"
+port = 55432
+user = "dbenv"
+database = "dbenv"
+sslmode = "disable"

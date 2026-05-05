@@ -60,13 +60,26 @@ Plain — just the connection name:
 prod-readonly
 ```
 
-Or TOML, with optional overrides:
+Or TOML, with optional overrides on top of a `connections.toml` lookup:
 
 ```toml
 connection = "prod-readonly"
 schema = "analytics"      # sets search_path on postgres / USE on mysql
 role = "ro"               # postgres: SET ROLE on each session
 search_path = "a, b, public"  # postgres only; verbatim, overrides 'schema'
+```
+
+Or fully self-contained — when `driver` is set, `connections.toml` is **not** consulted. Useful for committing a project-shipped test DB:
+
+```toml
+connection = "dbenv-test"
+driver = "postgres"
+host = "127.0.0.1"
+port = 55432
+user = "dbenv"
+database = "dbenv"
+sslmode = "disable"
+# password still comes from $DBENV_PASSWORD_DBENV_TEST or the keychain entry "dbenv-test"
 ```
 
 ## REPL
@@ -137,7 +150,24 @@ bun run build                       # compile a single binary to dist/dbenv
 
 Cross-compile targets are available via `bun run build:linux-x64`, `build:linux-arm64`, `build:darwin-x64`, `build:darwin-arm64`, or `bun run build:all` to produce all four.
 
-To smoke-test against a real connection without polluting your real config, point dbenv at a throwaway config dir via `XDG_CONFIG_HOME`:
+### Local test database
+
+A `docker-compose.yml` ships in the project root, and the project's `.dbenv` is fully self-contained — no `dbenv add` step needed.
+
+```sh
+docker compose up -d                                              # postgres on 127.0.0.1:55432
+export DBENV_PASSWORD_DBENV_TEST=dbenv                            # password (env-var path)
+bun run dev -- "select now()"                                     # exec
+bun run dev -- test                                               # ✓ smoke test
+bun run dev --                                                    # REPL
+docker compose down -v                                            # tear down + drop volume
+```
+
+Because `.dbenv` declares `driver`, `host`, `port`, etc. inline, dbenv ignores `~/.config/dbenv/connections.toml` entirely for this directory. The only thing that has to come from outside the repo is the password (since secrets shouldn't be committed) — which you can provide via `DBENV_PASSWORD_DBENV_TEST` (env var) or `dbenv edit dbenv-test --password` (keychain, where available).
+
+### Throwaway-config smoke test
+
+To smoke-test against a different connection without touching your real config, point dbenv at a throwaway config dir via `XDG_CONFIG_HOME`:
 
 ```sh
 SCRATCH=$(mktemp -d)

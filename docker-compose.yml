@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: dbenv-test-postgres
+    environment:
+      POSTGRES_USER: dbenv
+      POSTGRES_PASSWORD: dbenv
+      POSTGRES_DB: dbenv
+    ports:
+      - "55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dbenv -d dbenv"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    volumes:
+      - dbenv_test_pg:/var/lib/postgresql/data
+
+volumes:
+  dbenv_test_pg:
