@@ -1,5 +1,6 @@
 import { loadConfig, saveConfig, validateConnectionName, type Connection } from "../config.ts";
 import { parseFlags } from "../dispatch.ts";
+import { defaultPort, normalizeDriver, SUPPORTED_DRIVERS } from "../drivers.ts";
 import { DbenvError } from "../errors.ts";
 import { activeKeychain } from "../keychain/index.ts";
 import { prompt, promptPassword } from "../prompt.ts";
@@ -30,9 +31,14 @@ export async function runAdd(args: string[]): Promise<number> {
     if (!/^y/i.test(overwrite)) return 1;
   }
 
-  const driver = (flags.driver as string | undefined) ?? (await prompt("driver [postgres]: ", "postgres"));
+  const driverRaw =
+    (flags.driver as string | undefined) ??
+    (await prompt(`driver [postgres] (${SUPPORTED_DRIVERS.join("|")}): `, "postgres"));
+  const driver = normalizeDriver(driverRaw);
   const host = (flags.host as string | undefined) ?? (await prompt("host [localhost]: ", "localhost"));
-  const portStr = (flags.port as string | undefined) ?? (await prompt("port [5432]: ", defaultPort(driver)));
+  const portStr =
+    (flags.port as string | undefined) ??
+    (await prompt(`port [${defaultPort(driver)}]: `, String(defaultPort(driver))));
   const port = portStr ? Number(portStr) : undefined;
   if (port !== undefined && !Number.isInteger(port)) {
     throw new DbenvError(`port must be an integer: got '${portStr}'`);
@@ -44,7 +50,7 @@ export async function runAdd(args: string[]): Promise<number> {
     (await prompt("database: "));
 
   let sslmode = flags.sslmode as string | undefined;
-  if (sslmode === undefined && (driver === "postgres" || driver === "postgresql")) {
+  if (sslmode === undefined && driver === "postgres") {
     sslmode = (await prompt("sslmode [require]: ", "require")) || "require";
   }
 
@@ -73,18 +79,3 @@ export async function runAdd(args: string[]): Promise<number> {
   return 0;
 }
 
-function defaultPort(driver: string): string {
-  switch (driver) {
-    case "postgres":
-    case "postgresql":
-      return "5432";
-    case "mysql":
-    case "mariadb":
-      return "3306";
-    case "mssql":
-    case "sqlserver":
-      return "1433";
-    default:
-      return "";
-  }
-}

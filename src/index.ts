@@ -1,8 +1,9 @@
 import { classify } from "./dispatch.ts";
-import { buildDsn } from "./dsn.ts";
 import { isDbenvError } from "./errors.ts";
+import { renderTable } from "./format.ts";
+import { runReplLoop } from "./repl.ts";
 import { resolve } from "./resolve.ts";
-import { runUsql } from "./usql.ts";
+import { exec, execScript } from "./sql.ts";
 
 import { runAdd } from "./commands/add.ts";
 import { runCurrent } from "./commands/current.ts";
@@ -18,7 +19,7 @@ import { runVersion } from "./commands/version.ts";
 async function main(): Promise<number> {
   const args = Bun.argv.slice(2);
   const stdin = process.stdin;
-  const stdinIsTty = typeof stdin.isTTY === "boolean" ? stdin.isTTY : true;
+  const stdinIsTty = stdin.isTTY === true;
 
   const c = classify({ args, stdinIsTty });
 
@@ -73,33 +74,23 @@ async function dispatchSubcommand(name: string, args: string[]): Promise<number>
 
 async function runSql(sql: string): Promise<number> {
   const r = await resolve();
-  const built = buildDsn(r);
-  return await runUsql({
-    dsn: built.dsn,
-    mode: "exec",
-    sql,
-    preScripts: built.preScripts,
-  });
+  const result = await exec(r.conn, r.password, r.overrides, sql);
+  process.stdout.write(renderTable(result.rows, result.columns));
+  return 0;
 }
 
 async function runStdin(): Promise<number> {
   const r = await resolve();
-  const built = buildDsn(r);
-  return await runUsql({
-    dsn: built.dsn,
-    mode: "stdin",
-    preScripts: built.preScripts,
-  });
+  const script = await new Response(process.stdin as unknown as ReadableStream).text();
+  if (script.trim().length === 0) return 0;
+  const result = await execScript(r.conn, r.password, r.overrides, script);
+  process.stdout.write(renderTable(result.rows, result.columns));
+  return 0;
 }
 
 async function runRepl(): Promise<number> {
   const r = await resolve();
-  const built = buildDsn(r);
-  return await runUsql({
-    dsn: built.dsn,
-    mode: "repl",
-    preScripts: built.preScripts,
-  });
+  return await runReplLoop(r);
 }
 
 try {

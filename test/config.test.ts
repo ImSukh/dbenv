@@ -39,7 +39,7 @@ describe("config round-trip", () => {
             database: "app",
             sslmode: "require",
           },
-          local: { driver: "sqlite3", database: "/tmp/x.db" },
+          local: { driver: "mysql", host: "localhost", port: 3306, database: "app" },
         },
       },
       path
@@ -54,9 +54,28 @@ describe("config round-trip", () => {
       sslmode: "require",
     });
     expect(cfg.connections.local).toEqual({
-      driver: "sqlite3",
-      database: "/tmp/x.db",
+      driver: "mysql",
+      host: "localhost",
+      port: 3306,
+      database: "app",
     });
+  });
+
+  test("normalizes driver aliases on load", async () => {
+    const path = tempPath();
+    await Bun.write(
+      path,
+      `[connections.a]\ndriver = "postgresql"\n[connections.b]\ndriver = "mariadb"\n`
+    );
+    const cfg = await loadConfig(path);
+    expect(cfg.connections.a?.driver).toBe("postgres");
+    expect(cfg.connections.b?.driver).toBe("mysql");
+  });
+
+  test("rejects unsupported driver in TOML with helpful error", async () => {
+    const path = tempPath();
+    await Bun.write(path, `[connections.legacy]\ndriver = "sqlite3"\n`);
+    await expect(loadConfig(path)).rejects.toThrow(/sqlite3.*not supported|dbenv remove legacy/);
   });
 
   test("params map round-trips", async () => {

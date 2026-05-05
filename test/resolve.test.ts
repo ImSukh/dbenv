@@ -70,7 +70,7 @@ describe("resolve", () => {
     const cwd = mkDbenvDir("local");
     const r = await resolve({
       cwd,
-      config: { connections: { local: { driver: "sqlite3", database: "/tmp/x.db" } } },
+      config: { connections: { local: { driver: "mysql", host: "h", database: "x" } } },
     });
     expect(r.password).toBeNull();
   });

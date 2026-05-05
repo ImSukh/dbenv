@@ -1,4 +1,4 @@
-import { buildDsn, maskDsn } from "../dsn.ts";
+import type { Connection } from "../config.ts";
 import { parseFlags } from "../dispatch.ts";
 import { resolve } from "../resolve.ts";
 
@@ -10,10 +10,9 @@ export async function runCurrent(args: string[]): Promise<number> {
   ]);
 
   const r = await resolve();
-  const built = buildDsn(r);
 
   if (flags.json) {
-    const shown = flags["unsafe-show-password"] ? built.dsn : maskDsn(built.dsn);
+    const dsnString = describeTarget(r.conn, r.password, !!flags["unsafe-show-password"]);
     process.stdout.write(
       JSON.stringify(
         {
@@ -24,7 +23,7 @@ export async function runCurrent(args: string[]): Promise<number> {
           user: r.conn.user ?? null,
           database: r.conn.database ?? null,
           has_password: r.password !== null,
-          dsn: shown,
+          dsn: dsnString,
         },
         null,
         2
@@ -34,8 +33,9 @@ export async function runCurrent(args: string[]): Promise<number> {
   }
 
   if (flags.dsn) {
-    const shown = flags["unsafe-show-password"] ? built.dsn : maskDsn(built.dsn);
-    process.stdout.write(`${shown}\n`);
+    process.stdout.write(
+      describeTarget(r.conn, r.password, !!flags["unsafe-show-password"]) + "\n"
+    );
     return 0;
   }
 
@@ -50,4 +50,22 @@ export async function runCurrent(args: string[]): Promise<number> {
   if (r.overrides.role) process.stdout.write(`role:      ${r.overrides.role}\n`);
   process.stdout.write(`password:  ${pwFlag} (keychain or env)\n`);
   return 0;
+}
+
+function describeTarget(conn: Connection, password: string | null, showPassword: boolean): string {
+  const scheme = conn.driver === "postgres" ? "postgres" : "mysql";
+  const user = conn.user ?? "";
+  const host = conn.host ?? "localhost";
+  const port = conn.port ? `:${conn.port}` : "";
+  const db = conn.database ? `/${encodeURIComponent(conn.database)}` : "";
+  const pwPart = password !== null && password.length > 0
+    ? `:${showPassword ? encodeURIComponent(password) : "***"}`
+    : "";
+  const auth = user.length > 0 ? `${encodeURIComponent(user)}${pwPart}@` : "";
+  const params = new URLSearchParams();
+  if (conn.driver === "postgres" && conn.sslmode) params.set("sslmode", conn.sslmode);
+  if (conn.params) for (const [k, v] of Object.entries(conn.params)) params.set(k, v);
+  const qs = params.toString();
+  const tail = qs.length > 0 ? `?${qs}` : "";
+  return `${scheme}://${auth}${host}${port}${db}${tail}`;
 }

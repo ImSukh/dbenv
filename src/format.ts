@@ -1,0 +1,143 @@
+export type Row = Record<string, unknown>;
+
+const MAX_COL_WIDTH = 80;
+const MAX_BYTES_RENDERED = 32;
+
+export function renderValue(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "boolean") return v ? "t" : "f";
+  if (typeof v === "bigint") return v.toString();
+  if (typeof v === "number") return Number.isFinite(v) ? String(v) : v.toString();
+  if (typeof v === "string") return v;
+  if (v instanceof Date) return v.toISOString();
+  if (v instanceof Uint8Array) return renderBytes(v);
+  if (ArrayBuffer.isView(v)) return renderBytes(new Uint8Array((v as ArrayBufferView).buffer));
+  if (v instanceof ArrayBuffer) return renderBytes(new Uint8Array(v));
+  if (typeof v === "object") {
+    try {
+      return JSON.stringify(v);
+    } catch {
+      return String(v);
+    }
+  }
+  return String(v);
+}
+
+function renderBytes(bytes: Uint8Array): string {
+  const slice = bytes.subarray(0, MAX_BYTES_RENDERED);
+  let hex = "";
+  for (const b of slice) hex += b.toString(16).padStart(2, "0");
+  return bytes.length > MAX_BYTES_RENDERED ? `\\x${hex}…` : `\\x${hex}`;
+}
+
+export function rowCountFooter(n: number): string {
+  return `(${n} row${n === 1 ? "" : "s"})`;
+}
+
+export interface RenderOptions {
+  maxColumnWidth?: number;
+}
+
+export function renderTable(
+  rows: ReadonlyArray<Row>,
+  columns?: readonly string[],
+  options: RenderOptions = {}
+): string {
+  const cap = options.maxColumnWidth ?? MAX_COL_WIDTH;
+  const cols = columns && columns.length > 0
+    ? [...columns]
+    : rows.length > 0
+      ? Object.keys(rows[0]!)
+      : [];
+
+  if (cols.length === 0) {
+    return rowCountFooter(rows.length) + "\n";
+  }
+
+  const cells: string[][] = rows.map((row) => cols.map((c) => renderValue(row[c])));
+  const widths = cols.map((name, i) => {
+    let w = name.length;
+    for (const r of cells) {
+      const len = visualWidth(r[i] ?? "");
+      if (len > w) w = len;
+    }
+    return Math.min(w, cap);
+  });
+
+  const numericByCol = cols.map((_, i) => isNumericColumn(cells.map((r) => r[i] ?? "")));
+
+  let out = "";
+  out += " " + cols.map((name, i) => centerPad(name, widths[i]!)).join(" | ") + "\n";
+  out += widths.map((w) => "-".repeat(w + 2)).join("+") + "\n";
+
+  for (const r of cells) {
+    out += renderRow(r, widths, numericByCol) + "\n";
+  }
+
+  out += rowCountFooter(rows.length) + "\n";
+  return out;
+}
+
+function renderRow(cells: string[], widths: number[], numeric: boolean[]): string {
+  const wrapped = cells.map((cell, i) => wrapCell(cell, widths[i]!));
+  const lineCount = Math.max(...wrapped.map((w) => w.length));
+  const lines: string[] = [];
+  for (let line = 0; line < lineCount; line++) {
+    const parts = wrapped.map((w, i) => {
+      const seg = w[line] ?? "";
+      return numeric[i] ? leftPad(seg, widths[i]!) : rightPad(seg, widths[i]!);
+    });
+    lines.push(" " + parts.join(" | "));
+  }
+  return lines.join("\n");
+}
+
+function wrapCell(text: string, width: number): string[] {
+  if (text.length === 0) return [""];
+  const lines: string[] = [];
+  for (const physical of text.split("\n")) {
+    if (physical.length === 0) {
+      lines.push("");
+      continue;
+    }
+    for (let i = 0; i < physical.length; i += width) {
+      lines.push(physical.slice(i, i + width));
+    }
+  }
+  return lines;
+}
+
+function visualWidth(s: string): number {
+  let max = 0;
+  for (const line of s.split("\n")) {
+    if (line.length > max) max = line.length;
+  }
+  return max;
+}
+
+function isNumericColumn(values: string[]): boolean {
+  let hasValue = false;
+  for (const v of values) {
+    if (v === "") continue;
+    if (!/^-?\d+(\.\d+)?$/.test(v)) return false;
+    hasValue = true;
+  }
+  return hasValue;
+}
+
+function centerPad(s: string, width: number): string {
+  if (s.length >= width) return s.slice(0, width);
+  const total = width - s.length;
+  const left = Math.floor(total / 2);
+  return " ".repeat(left) + s + " ".repeat(total - left);
+}
+
+function rightPad(s: string, width: number): string {
+  if (s.length >= width) return s;
+  return s + " ".repeat(width - s.length);
+}
+
+function leftPad(s: string, width: number): string {
+  if (s.length >= width) return s;
+  return " ".repeat(width - s.length) + s;
+}

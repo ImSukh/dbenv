@@ -1,5 +1,6 @@
 import { loadConfig, configPath, saveConfig } from "../config.ts";
 import { parseFlags } from "../dispatch.ts";
+import { normalizeDriver } from "../drivers.ts";
 import { DbenvError } from "../errors.ts";
 import { activeKeychain } from "../keychain/index.ts";
 import { promptPassword } from "../prompt.ts";
@@ -29,7 +30,7 @@ export async function runEdit(args: string[]): Promise<number> {
 
   let changed = false;
   if (flags.driver !== undefined) {
-    conn.driver = flags.driver as string;
+    conn.driver = normalizeDriver(flags.driver as string);
     changed = true;
   }
   if (flags.host !== undefined) {

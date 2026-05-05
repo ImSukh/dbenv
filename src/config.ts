@@ -1,18 +1,10 @@
 import { chmodSync, mkdirSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
+import { normalizeDriver, type SupportedDriver } from "./drivers.ts";
 import { DbenvError } from "./errors.ts";
 import * as toml from "./toml.ts";
 
-export type Driver =
-  | "postgres"
-  | "mysql"
-  | "sqlite3"
-  | "mssql"
-  | "oracle"
-  | "cockroachdb"
-  | "clickhouse"
-  | "snowflake"
-  | string;
+export type Driver = SupportedDriver;
 
 export interface Connection {
   driver: Driver;
@@ -100,7 +92,17 @@ function normalizeConnection(name: string, entry: unknown): Connection {
   if (typeof e.driver !== "string") {
     throw new DbenvError(`connection '${name}': missing or non-string 'driver'`);
   }
-  const conn: Connection = { driver: e.driver };
+  let driver: SupportedDriver;
+  try {
+    driver = normalizeDriver(e.driver);
+  } catch (err) {
+    throw new DbenvError(
+      `connection '${name}': ${(err as Error).message} ` +
+        `(remove with: dbenv remove ${name})`,
+      { code: "E_UNSUPPORTED_DRIVER", exitCode: 2 }
+    );
+  }
+  const conn: Connection = { driver };
   if (e.host !== undefined) conn.host = assertString(name, "host", e.host);
   if (e.port !== undefined) conn.port = assertInt(name, "port", e.port);
   if (e.user !== undefined) conn.user = assertString(name, "user", e.user);
