@@ -1,4 +1,6 @@
 import * as readline from "node:readline";
+import { type Catalog, formatBanner, loadCatalog } from "./catalog.ts";
+import { classifyContext } from "./completion.ts";
 import { renderTable } from "./format.ts";
 import { appendHistory, defaultHistoryPath, loadHistory } from "./history.ts";
 import { dispatchMeta, parseMetaCommand } from "./meta.ts";
@@ -20,16 +22,13 @@ const SQL_KEYWORDS = [
 ] as const;
 
 const META_COMMANDS = [
-  "\\q", "\\quit", "\\?", "\\l", "\\d", "\\dt", "\\dn", "\\du", "\\timing", "\\x",
+  "\\q", "\\quit", "\\?", "\\l", "\\d", "\\dt", "\\dn", "\\du",
+  "\\refresh", "\\timing", "\\x",
 ] as const;
 
 interface ReplOptions {
   timing: boolean;
   expanded: boolean;
-}
-
-function renderResult(rows: Array<Record<string, unknown>>, columns: string[]): string {
-  return renderTable(rows, columns);
 }
 
 function shortDb(name: string | undefined): string {
@@ -46,23 +45,48 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
     return 2;
   }
 
+  let catalog: Catalog;
+  try {
+    catalog = await loadCatalog(client);
+  } catch (e) {
+    process.stderr.write(
+      `dbenv: warning: failed to load table catalog (${(e as Error).message}); ` +
+        `tab completion for table names will be unavailable until \\refresh\n`
+    );
+    catalog = { driver: client.driver, database: client.database, tables: [] };
+  }
+  process.stdout.write(formatBanner(resolved, catalog));
+
   const dbLabel = shortDb(client.database);
   const opts: ReplOptions = { timing: false, expanded: false };
 
   const histPath = defaultHistoryPath();
   const history = loadHistory(histPath);
 
+  let buffer = "";
+
   const completer = (line: string): [string[], string] => {
-    const m = line.match(/(\S*)$/);
-    const token = m?.[1] ?? "";
-    if (token.startsWith("\\")) {
-      const hits = META_COMMANDS.filter((c) => c.startsWith(token));
-      return [hits.length > 0 ? hits : [...META_COMMANDS], token];
+    // Combine the buffered prior lines with the in-progress line so that
+    // context detection works across multi-line statements.
+    const fullLine = buffer.length > 0 ? `${buffer}\n${line}` : line;
+    const ctx = classifyContext(fullLine);
+
+    if (ctx.kind === "meta") {
+      const hits = META_COMMANDS.filter((c) => c.startsWith(ctx.prefix));
+      return [hits.length > 0 ? hits : [...META_COMMANDS], ctx.prefix];
     }
-    if (token.length === 0) return [[], token];
-    const lower = token.toLowerCase();
+
+    if (ctx.kind === "table" && catalog.tables.length > 0) {
+      const lower = ctx.prefix.toLowerCase();
+      const candidates = uniqueTableCandidates(catalog);
+      const hits = candidates.filter((n) => n.toLowerCase().startsWith(lower));
+      return [hits, ctx.prefix];
+    }
+
+    if (ctx.prefix.length === 0) return [[], ctx.prefix];
+    const lower = ctx.prefix.toLowerCase();
     const hits = SQL_KEYWORDS.filter((k) => k.startsWith(lower));
-    return [hits, token];
+    return [hits, ctx.prefix];
   };
 
   const rl = readline.createInterface({
@@ -75,7 +99,6 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
     prompt: `${dbLabel}=> `,
   });
 
-  let buffer = "";
   let lastHistEntry = history[history.length - 1] ?? "";
 
   const setPrompt = () => {
@@ -125,6 +148,13 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
           process.stdout.write(`${r.option}: ${r.value ? "on" : "off"}\n`);
         } else if (r.kind === "query") {
           await runAndPrint(r.sql);
+        } else if (r.kind === "refresh") {
+          try {
+            catalog = await loadCatalog(client);
+            process.stdout.write(formatBanner(resolved, catalog));
+          } catch (e) {
+            process.stderr.write(`refresh failed: ${(e as Error).message}\n`);
+          }
         }
         recordHistory(line.trim());
         rl.prompt();
@@ -150,7 +180,7 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
       const start = opts.timing ? Bun.nanoseconds() : 0;
       try {
         const result = await client.runStatement(sqlText);
-        process.stdout.write(renderResult(result.rows, result.columns));
+        process.stdout.write(renderTable(result.rows, result.columns));
         if (opts.timing) {
           const ms = ((Bun.nanoseconds() - start) / 1_000_000).toFixed(1);
           process.stdout.write(`Time: ${ms} ms\n`);
@@ -169,4 +199,13 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
 
   await client.close();
   return exitCode;
+}
+
+function uniqueTableCandidates(catalog: Catalog): string[] {
+  const set = new Set<string>();
+  for (const t of catalog.tables) {
+    if (t.name) set.add(t.name);
+    if (t.qualified) set.add(t.qualified);
+  }
+  return [...set];
 }

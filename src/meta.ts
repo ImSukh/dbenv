@@ -17,7 +17,8 @@ export type MetaResult =
   | { kind: "query"; sql: string }
   | { kind: "message"; text: string }
   | { kind: "error"; text: string }
-  | { kind: "set"; option: "timing" | "expanded"; value: boolean };
+  | { kind: "set"; option: "timing" | "expanded"; value: boolean }
+  | { kind: "refresh" };
 
 const HELP = `Meta-commands:
   \\q, \\quit             exit the REPL
@@ -27,6 +28,7 @@ const HELP = `Meta-commands:
   \\dt                    list tables
   \\dn                    list schemas (postgres) / databases (mysql)
   \\du                    list roles (postgres) / users (mysql)
+  \\refresh               reload the table catalog and reprint the banner
   \\timing on|off         toggle query timing
   \\x on|off              toggle expanded output
 `;
@@ -57,6 +59,9 @@ export function dispatchMeta(driver: SupportedDriver, mc: MetaCommand): MetaResu
 
     case "\\du":
       return { kind: "query", sql: catalogListRoles(driver) };
+
+    case "\\refresh":
+      return { kind: "refresh" };
 
     case "\\timing":
       return parseToggle("timing", mc.args[0]);
