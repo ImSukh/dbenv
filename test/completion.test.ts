@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { classifyContext, parseFromAliases } from "../src/completion.ts";
+import { formatMatchesGrid, longestCommonPrefix } from "../src/repl.ts";
 
 describe("classifyContext", () => {
   test("plain text → keyword context with trailing token", () => {
@@ -202,5 +203,58 @@ describe("parseFromAliases", () => {
 
   test("empty buffer → empty map", () => {
     expect(parseFromAliases("").size).toBe(0);
+  });
+});
+
+describe("longestCommonPrefix", () => {
+  test("empty list → empty string", () => {
+    expect(longestCommonPrefix([])).toBe("");
+  });
+
+  test("single string → returns it", () => {
+    expect(longestCommonPrefix(["foo"])).toBe("foo");
+  });
+
+  test("multiple with shared prefix", () => {
+    expect(longestCommonPrefix(["identifier", "id"])).toBe("id");
+    expect(longestCommonPrefix(["foobar", "foobaz", "foob"])).toBe("foob");
+  });
+
+  test("no shared prefix → empty", () => {
+    expect(longestCommonPrefix(["id", "email"])).toBe("");
+  });
+
+  test("strings of different lengths", () => {
+    expect(longestCommonPrefix(["create_at", "created_at"])).toBe("create");
+  });
+
+  test("identical strings", () => {
+    expect(longestCommonPrefix(["x", "x", "x"])).toBe("x");
+  });
+});
+
+describe("formatMatchesGrid", () => {
+  test("empty list → empty string", () => {
+    expect(formatMatchesGrid([], 80)).toBe("");
+  });
+
+  test("packs into columns based on terminal width", () => {
+    const matches = ["id", "email", "name", "created_at"];
+    const out = formatMatchesGrid(matches, 80);
+    // All four should fit on one row at 80 cols.
+    expect(out.split("\n")).toHaveLength(1);
+    for (const m of matches) expect(out).toContain(m);
+  });
+
+  test("wraps when terminal is narrow", () => {
+    const matches = ["id", "email", "name", "created_at"];
+    const out = formatMatchesGrid(matches, 20);
+    // Column width = max(10) + 2 = 12 → only 1 col fits in 20 chars.
+    expect(out.split("\n").length).toBeGreaterThanOrEqual(2);
+  });
+
+  test("at least one column even when terminal is narrower than longest match", () => {
+    const out = formatMatchesGrid(["very_long_column_name_indeed", "x"], 5);
+    expect(out.split("\n")).toHaveLength(2);
   });
 });

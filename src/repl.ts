@@ -64,12 +64,23 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
   const history = loadHistory(histPath);
 
   let buffer = "";
+  // Captured below after readline.createInterface so the completer can read the
+  // full current input line (including content past the cursor) — needed so
+  // `select u.<TAB> from users u` can resolve `u` against the FROM clause that
+  // appears after the cursor. The `linePrefix` arg passed to the completer is
+  // only the substring before the cursor.
+  let rlRef: readline.Interface | undefined;
 
-  const completer = (line: string): [string[], string] => {
-    // Combine the buffered prior lines with the in-progress line so that
-    // context detection works across multi-line statements.
-    const fullLine = buffer.length > 0 ? `${buffer}\n${line}` : line;
-    const ctx = classifyContext(fullLine);
+  const completer = (linePrefix: string): [string[], string] => {
+    // Context kind + prefix-to-replace are based on what's BEFORE the cursor.
+    const beforeCursor =
+      buffer.length > 0 ? `${buffer}\n${linePrefix}` : linePrefix;
+    const ctx = classifyContext(beforeCursor);
+
+    // For alias parsing, scan the WHOLE input line (past the cursor too).
+    const fullCurrentLine = rlRef?.line ?? linePrefix;
+    const fullBuffer =
+      buffer.length > 0 ? `${buffer}\n${fullCurrentLine}` : fullCurrentLine;
 
     if (ctx.kind === "meta") {
       const hits = META_COMMANDS.filter((c) => c.startsWith(ctx.prefix));
@@ -84,7 +95,7 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
     }
 
     if (ctx.kind === "column" && catalog.tables.length > 0) {
-      const aliases = parseFromAliases(fullLine);
+      const aliases = parseFromAliases(fullBuffer);
       const target = aliases.get(ctx.identifier.toLowerCase()) ?? ctx.identifier;
       const table = findTableByRef(catalog, target);
       if (table) {
@@ -112,6 +123,14 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
     completer,
     prompt: `${dbLabel}=> `,
   });
+  rlRef = rl;
+
+  // Override readline's built-in tab handling so the menu shows on the FIRST
+  // tab when there's no longest-common-prefix to insert. node:readline's
+  // default is bash-compatible (single tab inserts LCP, double tab shows the
+  // menu); for SQL completion we want bash's `show-all-if-ambiguous` behaviour
+  // since SQL columns rarely share a useful common prefix.
+  installImmediateTabCompletion(rl, completer);
 
   let lastHistEntry = history[history.length - 1] ?? "";
 
@@ -222,4 +241,112 @@ function uniqueTableCandidates(catalog: Catalog): string[] {
     if (t.qualified) set.add(t.qualified);
   }
   return [...set];
+}
+
+type Completer = (linePrefix: string) => [string[], string];
+
+/**
+ * Replace node:readline's default tab handler with one that shows the match
+ * menu on the FIRST tab when the longest common prefix doesn't extend the
+ * input. The default is bash-compatible (silent first tab when LCP equals
+ * input, menu only on the second tab); we deviate so SQL column completion
+ * feels responsive.
+ *
+ * Uses the private `_ttyWrite` hook on the Interface — same mechanism used by
+ * many TUI libraries that need custom keypress behaviour. If a future
+ * Bun/Node release rearranges the internals this falls back to native
+ * behaviour gracefully (the override no-ops).
+ */
+function installImmediateTabCompletion(
+  rl: readline.Interface,
+  completer: Completer
+): void {
+  const internal = (rl as unknown as { _ttyWrite?: (s: string, key: KeyMeta) => unknown });
+  const original = internal._ttyWrite?.bind(rl);
+  if (!original) return; // unsupported runtime — keep default behaviour
+
+  internal._ttyWrite = function (this: unknown, s: string, key: KeyMeta) {
+    if (key && key.name === "tab" && !key.shift && !key.ctrl && !key.meta) {
+      handleTab(rl, completer);
+      return;
+    }
+    return original(s, key);
+  };
+}
+
+interface KeyMeta {
+  name?: string;
+  shift?: boolean;
+  ctrl?: boolean;
+  meta?: boolean;
+}
+
+function handleTab(rl: readline.Interface, completer: Completer): void {
+  const internal = rl as unknown as {
+    line: string;
+    cursor: number;
+    _refreshLine?: () => void;
+    getPrompt?: () => string;
+  };
+  const line = internal.line;
+  const cursor = internal.cursor;
+  const linePrefix = line.slice(0, cursor);
+
+  const [hits, completeOn] = completer(linePrefix);
+  if (hits.length === 0) return;
+
+  const lcp = longestCommonPrefix(hits);
+
+  if (lcp.length > completeOn.length) {
+    // Single match (or shared prefix) — extend the input in-place.
+    const insert = lcp.slice(completeOn.length);
+    internal.line = line.slice(0, cursor) + insert + line.slice(cursor);
+    internal.cursor = cursor + insert.length;
+    internal._refreshLine?.();
+    return;
+  }
+
+  if (hits.length === 1) return; // exact single match, nothing to add
+
+  // Multiple matches with no further LCP — show menu now.
+  const width = (process.stdout as unknown as { columns?: number }).columns ?? 80;
+  process.stdout.write("\n" + formatMatchesGrid(hits, width) + "\n");
+  // Redraw the prompt + line + cursor.
+  if (typeof internal._refreshLine === "function") {
+    internal._refreshLine();
+  } else {
+    const prompt = internal.getPrompt ? internal.getPrompt() : "";
+    process.stdout.write(prompt + line);
+    if (cursor < line.length) {
+      readline.moveCursor(process.stdout, cursor - line.length, 0);
+    }
+  }
+}
+
+export function longestCommonPrefix(strs: readonly string[]): string {
+  if (strs.length === 0) return "";
+  let prefix = strs[0]!;
+  for (let i = 1; i < strs.length; i++) {
+    while (!strs[i]!.startsWith(prefix)) {
+      prefix = prefix.slice(0, -1);
+      if (prefix.length === 0) return "";
+    }
+  }
+  return prefix;
+}
+
+export function formatMatchesGrid(
+  matches: readonly string[],
+  terminalWidth: number
+): string {
+  if (matches.length === 0) return "";
+  const padding = 2;
+  const maxLen = Math.max(...matches.map((m) => m.length)) + padding;
+  const cols = Math.max(1, Math.floor(terminalWidth / maxLen));
+  const rows: string[] = [];
+  for (let i = 0; i < matches.length; i += cols) {
+    const row = matches.slice(i, i + cols);
+    rows.push(row.map((m) => m.padEnd(maxLen)).join("").trimEnd());
+  }
+  return rows.join("\n");
 }
