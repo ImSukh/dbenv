@@ -129,19 +129,18 @@ For CI, set `DBENV_PASSWORD_<NAME>=...` — it's read *before* the keychain, so 
 DBENV_PASSWORD_CI=$PG_PASSWORD dbenv "select 1"
 ```
 
-### Setting a password without leaking to shell history
+### Setting a password non-interactively
 
-`add` and `edit` prompt interactively by default. For non-interactive scripted use, prefer `--password-stdin` over passing the password as a CLI argument:
+`add` and `edit` prompt interactively by default. For scripted use, pipe the password through `--password-stdin` so it never appears on the command line:
 
 ```sh
-# good — password never appears on the command line
 echo "$DB_PASSWORD" | dbenv add prod --driver postgres --host db --user ro --db app --password-stdin --no-test --yes
 
-# bad — password lands in ~/.bash_history and in `ps` output
-dbenv add prod ... --password "$DB_PASSWORD"
+# rotate an existing password
+echo "$NEW_PASSWORD" | dbenv edit prod --password-stdin
 ```
 
-The legacy `--password <pw>` flag still works but emits a deprecation warning at runtime.
+dbenv has no `--password <value>` flag — passing secrets as CLI arguments leaks them to shell history and `ps`. Use `--password-stdin` or run interactively.
 
 ### TLS / sslmode (postgres)
 

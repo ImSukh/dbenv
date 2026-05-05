@@ -7,7 +7,7 @@ import { prompt, promptPassword, readPasswordFromStdin } from "../prompt.ts";
 import { runTest } from "./test.ts";
 
 export async function runAdd(args: string[]): Promise<number> {
-  const { positional, flags } = parseFlags(args, [
+  const { positional, flags, unknown } = parseFlags(args, [
     { name: "driver" },
     { name: "host" },
     { name: "port" },
@@ -15,16 +15,15 @@ export async function runAdd(args: string[]): Promise<number> {
     { name: "db" },
     { name: "database" },
     { name: "sslmode" },
-    { name: "password" },
     { name: "password-stdin", value: false },
     { name: "no-test", value: false },
     { name: "yes", short: ["y"], value: false },
   ]);
 
-  if (flags["password-stdin"] && flags.password !== undefined) {
+  if (unknown.includes("--password")) {
     throw new DbenvError(
-      "--password and --password-stdin are mutually exclusive. " +
-        "prefer --password-stdin (the --password flag exposes the secret in shell history)."
+      "--password <pw> was removed in v0.2 (it leaks the secret to shell history). " +
+        "use --password-stdin instead: echo \"$PW\" | dbenv add ... --password-stdin"
     );
   }
 
@@ -62,18 +61,9 @@ export async function runAdd(args: string[]): Promise<number> {
     sslmode = (await prompt("sslmode [require]: ", "require")) || "require";
   }
 
-  let password: string;
-  if (flags["password-stdin"]) {
-    password = await readPasswordFromStdin();
-  } else if (flags.password !== undefined) {
-    process.stderr.write(
-      "warning: --password <pw> exposes the secret in shell history. " +
-        "use --password-stdin (echo 'pw' | dbenv add ... --password-stdin) instead.\n"
-    );
-    password = flags.password as string;
-  } else {
-    password = await promptPassword(`password for ${name}: `);
-  }
+  const password: string = flags["password-stdin"]
+    ? await readPasswordFromStdin()
+    : await promptPassword(`password for ${name}: `);
 
   const conn: Connection = { driver };
   if (host) conn.host = host;

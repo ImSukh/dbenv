@@ -22,9 +22,9 @@ DRIVERS:
   Supported: postgres, mysql (via Bun's built-in SQL drivers).
 
 PASSWORDS:
-  add/edit prompt interactively by default. For non-interactive use:
-    --password-stdin      read one line from stdin (preferred)
-    --password <pw>       deprecated; exposes the password in shell history
+  add/edit prompt interactively by default. For non-interactive use, pipe to:
+    --password-stdin      read one line from stdin
+                          (echo "$PW" | dbenv add ... --password-stdin)
 
 GLOBAL FLAGS:
   -h, --help                  show help
