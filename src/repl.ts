@@ -1,6 +1,6 @@
 import * as readline from "node:readline";
-import { type Catalog, formatBanner, loadCatalog } from "./catalog.ts";
-import { classifyContext } from "./completion.ts";
+import { type Catalog, findTableByRef, formatBanner, loadCatalog } from "./catalog.ts";
+import { classifyContext, parseFromAliases } from "./completion.ts";
 import { renderTable } from "./format.ts";
 import { appendHistory, defaultHistoryPath, loadHistory } from "./history.ts";
 import { dispatchMeta, parseMetaCommand } from "./meta.ts";
@@ -81,6 +81,20 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
       const candidates = uniqueTableCandidates(catalog);
       const hits = candidates.filter((n) => n.toLowerCase().startsWith(lower));
       return [hits, ctx.prefix];
+    }
+
+    if (ctx.kind === "column" && catalog.tables.length > 0) {
+      const aliases = parseFromAliases(fullLine);
+      const target = aliases.get(ctx.identifier.toLowerCase()) ?? ctx.identifier;
+      const table = findTableByRef(catalog, target);
+      if (table) {
+        const lower = ctx.prefix.toLowerCase();
+        const hits = table.columns
+          .map((c) => c.name)
+          .filter((n) => n.toLowerCase().startsWith(lower));
+        return [hits, ctx.prefix];
+      }
+      // Identifier doesn't resolve to a known table — fall through to keyword.
     }
 
     if (ctx.prefix.length === 0) return [[], ctx.prefix];

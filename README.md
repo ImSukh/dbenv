@@ -176,6 +176,17 @@ bun run dev --                                                    # REPL
 docker compose down -v                                            # tear down + drop volume
 ```
 
+The container is seeded on first start with a small e-commerce-flavoured schema (`test/fixtures/postgres/01-seed.sql`):
+
+| table        | rows | notes                                                    |
+|--------------|-----:|----------------------------------------------------------|
+| `users`      |    5 | id, email, name, created_at                              |
+| `products`   |    8 | id, name, price_cents                                    |
+| `orders`     |   10 | id, user_id (FK), status, total_cents, created_at        |
+| `order_items`|   15 | id, order_id (FK), product_id (FK), quantity             |
+
+Useful for trying joins, foreign-key navigation, and tab-completion in the REPL. To re-seed (e.g. after schema edits), wipe the volume: `docker compose down -v && docker compose up -d`.
+
 Because `.dbenv` declares `driver`, `host`, `port`, etc. inline, dbenv ignores `~/.config/dbenv/connections.toml` entirely for this directory. The only thing that has to come from outside the repo is the password (since secrets shouldn't be committed) — which you can provide via `DBENV_PASSWORD_DBENV_TEST` (env var) or `dbenv edit dbenv-test --password` (keychain, where available).
 
 ### Throwaway-config smoke test

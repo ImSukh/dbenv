@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { classifyContext } from "../src/completion.ts";
+import { classifyContext, parseFromAliases } from "../src/completion.ts";
 
 describe("classifyContext", () => {
   test("plain text → keyword context with trailing token", () => {
@@ -94,5 +94,113 @@ describe("classifyContext", () => {
 
   test("empty input → keyword context with empty prefix", () => {
     expect(classifyContext("")).toEqual({ kind: "keyword", prefix: "" });
+  });
+
+  test("<ident>.<prefix> → column context (cursor at trailing dot-prefix)", () => {
+    expect(classifyContext("select u.em")).toEqual({
+      kind: "column",
+      identifier: "u",
+      prefix: "em",
+    });
+  });
+
+  test("<ident>. (no prefix yet) → column context with empty prefix", () => {
+    expect(classifyContext("select u.")).toEqual({
+      kind: "column",
+      identifier: "u",
+      prefix: "",
+    });
+  });
+
+  test("FROM public.<prefix> stays in table context (schema-qualified table)", () => {
+    // Critical disambiguation: `public.us` after FROM means schema.table, NOT column.
+    expect(classifyContext("select * from public.us")).toEqual({
+      kind: "table",
+      prefix: "public.us",
+    });
+  });
+
+  test("FROM users.<prefix> after a complete FROM clause is column context", () => {
+    // `users` is the table; user is reaching into it for a column.
+    // The trailing `users.id` doesn't follow FROM directly because there's
+    // already a table between; it's mid-SELECT-list.
+    expect(
+      classifyContext("select users.id from users where users.em")
+    ).toEqual({
+      kind: "column",
+      identifier: "users",
+      prefix: "em",
+    });
+  });
+
+  test("column context across multi-line buffer", () => {
+    const buffer = "select u.em\nfrom users u";
+    const ctx = classifyContext(buffer);
+    expect(ctx.kind).toBe("keyword"); // trailing token is "u" (the alias name)
+  });
+
+  test("column context with multi-line buffer where dot-prefix is on current line", () => {
+    const buffer = "from users u\nwhere u.em";
+    expect(classifyContext(buffer)).toEqual({
+      kind: "column",
+      identifier: "u",
+      prefix: "em",
+    });
+  });
+});
+
+describe("parseFromAliases", () => {
+  test("FROM <table> with no alias maps the table to itself", () => {
+    const m = parseFromAliases("select * from users");
+    expect(m.get("users")).toBe("users");
+  });
+
+  test("FROM <table> <alias>", () => {
+    const m = parseFromAliases("select * from users u");
+    expect(m.get("users")).toBe("users");
+    expect(m.get("u")).toBe("users");
+  });
+
+  test("FROM <table> AS <alias>", () => {
+    const m = parseFromAliases("select * from users AS u");
+    expect(m.get("u")).toBe("users");
+  });
+
+  test("schema-qualified table preserves the qualifier", () => {
+    const m = parseFromAliases("select * from public.users u");
+    expect(m.get("public.users")).toBe("public.users");
+    expect(m.get("u")).toBe("public.users");
+  });
+
+  test("multiple JOINs add their aliases", () => {
+    const m = parseFromAliases(
+      "select * from users u join orders o on u.id = o.user_id join order_items oi on oi.order_id = o.id"
+    );
+    expect(m.get("u")).toBe("users");
+    expect(m.get("o")).toBe("orders");
+    expect(m.get("oi")).toBe("order_items");
+  });
+
+  test("WHERE/ON/etc. are NOT treated as aliases (false positive guard)", () => {
+    const m = parseFromAliases("select * from users WHERE id = 1");
+    expect(m.has("where")).toBe(false);
+    expect(m.get("users")).toBe("users");
+  });
+
+  test("ON after JOIN is NOT treated as an alias", () => {
+    const m = parseFromAliases(
+      "select * from users join orders ON users.id = orders.user_id"
+    );
+    expect(m.has("on")).toBe(false);
+  });
+
+  test("alias lookup is case-insensitive", () => {
+    const m = parseFromAliases("SELECT * FROM Users U");
+    expect(m.get("u")).toBe("Users");
+    expect(m.get("users")).toBe("Users");
+  });
+
+  test("empty buffer → empty map", () => {
+    expect(parseFromAliases("").size).toBe(0);
   });
 });

@@ -15,6 +15,7 @@ services:
       retries: 15
     volumes:
       - dbenv_test_pg:/var/lib/postgresql/data
+      - ./test/fixtures/postgres:/docker-entrypoint-initdb.d:ro
 
 volumes:
   dbenv_test_pg:
