@@ -28,6 +28,15 @@ export async function promptPassword(message: string): Promise<string> {
   return await readLine();
 }
 
+/**
+ * Read one line from stdin without echo manipulation. Used for `--password-stdin`
+ * flows where the caller is piping a secret in (echo "pw" | dbenv ... --password-stdin).
+ * Strips a trailing CR+LF or LF.
+ */
+export async function readPasswordFromStdin(): Promise<string> {
+  return await readLine();
+}
+
 async function runSilent(cmd: string[]): Promise<void> {
   const proc = Bun.spawn(cmd, { stdio: ["inherit", "ignore", "ignore"] });
   await proc.exited;

@@ -129,6 +129,20 @@ For CI, set `DBENV_PASSWORD_<NAME>=...` — it's read *before* the keychain, so 
 DBENV_PASSWORD_CI=$PG_PASSWORD dbenv "select 1"
 ```
 
+### Setting a password without leaking to shell history
+
+`add` and `edit` prompt interactively by default. For non-interactive scripted use, prefer `--password-stdin` over passing the password as a CLI argument:
+
+```sh
+# good — password never appears on the command line
+echo "$DB_PASSWORD" | dbenv add prod --driver postgres --host db --user ro --db app --password-stdin --no-test --yes
+
+# bad — password lands in ~/.bash_history and in `ps` output
+dbenv add prod ... --password "$DB_PASSWORD"
+```
+
+The legacy `--password <pw>` flag still works but emits a deprecation warning at runtime.
+
 ### TLS / sslmode (postgres)
 
 Bun.sql maps `sslmode` to its `tls` option. Supported values: `disable`, `prefer`, `require`, `verify-ca`, `verify-full`. The legacy libpq value `allow` is rejected with a clear error.

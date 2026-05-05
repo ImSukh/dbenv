@@ -21,6 +21,11 @@ SUBCOMMANDS:
 DRIVERS:
   Supported: postgres, mysql (via Bun's built-in SQL drivers).
 
+PASSWORDS:
+  add/edit prompt interactively by default. For non-interactive use:
+    --password-stdin      read one line from stdin (preferred)
+    --password <pw>       deprecated; exposes the password in shell history
+
 GLOBAL FLAGS:
   -h, --help                  show help
   -V, --version               show version

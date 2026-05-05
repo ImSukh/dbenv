@@ -3,7 +3,7 @@ import { parseFlags } from "../dispatch.ts";
 import { defaultPort, normalizeDriver, SUPPORTED_DRIVERS } from "../drivers.ts";
 import { DbenvError } from "../errors.ts";
 import { activeKeychain, envVarFor } from "../keychain/index.ts";
-import { prompt, promptPassword } from "../prompt.ts";
+import { prompt, promptPassword, readPasswordFromStdin } from "../prompt.ts";
 import { runTest } from "./test.ts";
 
 export async function runAdd(args: string[]): Promise<number> {
@@ -16,9 +16,17 @@ export async function runAdd(args: string[]): Promise<number> {
     { name: "database" },
     { name: "sslmode" },
     { name: "password" },
+    { name: "password-stdin", value: false },
     { name: "no-test", value: false },
     { name: "yes", short: ["y"], value: false },
   ]);
+
+  if (flags["password-stdin"] && flags.password !== undefined) {
+    throw new DbenvError(
+      "--password and --password-stdin are mutually exclusive. " +
+        "prefer --password-stdin (the --password flag exposes the secret in shell history)."
+    );
+  }
 
   let name = positional[0];
   if (!name) name = await prompt("connection name: ");
@@ -54,9 +62,18 @@ export async function runAdd(args: string[]): Promise<number> {
     sslmode = (await prompt("sslmode [require]: ", "require")) || "require";
   }
 
-  const password =
-    (flags.password as string | undefined) ??
-    (await promptPassword(`password for ${name}: `));
+  let password: string;
+  if (flags["password-stdin"]) {
+    password = await readPasswordFromStdin();
+  } else if (flags.password !== undefined) {
+    process.stderr.write(
+      "warning: --password <pw> exposes the secret in shell history. " +
+        "use --password-stdin (echo 'pw' | dbenv add ... --password-stdin) instead.\n"
+    );
+    password = flags.password as string;
+  } else {
+    password = await promptPassword(`password for ${name}: `);
+  }
 
   const conn: Connection = { driver };
   if (host) conn.host = host;

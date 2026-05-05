@@ -1,8 +1,6 @@
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname } from "node:path";
 import * as readline from "node:readline";
 import { renderTable } from "./format.ts";
+import { appendHistory, defaultHistoryPath, loadHistory } from "./history.ts";
 import { dispatchMeta, parseMetaCommand } from "./meta.ts";
 import type { ResolvedConnection } from "./resolve.ts";
 import { isStatementComplete, openClient, type ReplClient } from "./sql.ts";
@@ -30,30 +28,6 @@ interface ReplOptions {
   expanded: boolean;
 }
 
-function historyPath(): string {
-  const xdgData = process.env.XDG_DATA_HOME;
-  const base = xdgData && xdgData.length > 0 ? xdgData : `${homedir()}/.local/share`;
-  return `${base}/dbenv/history`;
-}
-
-function loadHistory(path: string): string[] {
-  try {
-    const text = readFileSync(path, "utf8");
-    return text.split("\n").filter((l) => l.length > 0);
-  } catch {
-    return [];
-  }
-}
-
-function appendHistory(path: string, line: string): void {
-  try {
-    mkdirSync(dirname(path), { recursive: true });
-    appendFileSync(path, line + "\n", { mode: 0o600 });
-  } catch {
-    /* best effort */
-  }
-}
-
 function renderResult(rows: Array<Record<string, unknown>>, columns: string[]): string {
   return renderTable(rows, columns);
 }
@@ -75,7 +49,7 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
   const dbLabel = shortDb(client.database);
   const opts: ReplOptions = { timing: false, expanded: false };
 
-  const histPath = historyPath();
+  const histPath = defaultHistoryPath();
   const history = loadHistory(histPath);
 
   const completer = (line: string): [string[], string] => {

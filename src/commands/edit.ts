@@ -3,11 +3,12 @@ import { parseFlags } from "../dispatch.ts";
 import { normalizeDriver } from "../drivers.ts";
 import { DbenvError } from "../errors.ts";
 import { activeKeychain } from "../keychain/index.ts";
-import { promptPassword } from "../prompt.ts";
+import { promptPassword, readPasswordFromStdin } from "../prompt.ts";
 
 export async function runEdit(args: string[]): Promise<number> {
   const { positional, flags } = parseFlags(args, [
     { name: "password", value: false },
+    { name: "password-stdin", value: false },
     { name: "host" },
     { name: "port" },
     { name: "user" },
@@ -16,6 +17,10 @@ export async function runEdit(args: string[]): Promise<number> {
     { name: "sslmode" },
     { name: "driver" },
   ]);
+
+  if (flags.password && flags["password-stdin"]) {
+    throw new DbenvError("--password and --password-stdin are mutually exclusive");
+  }
 
   const name = positional[0];
   if (!name) {
@@ -61,14 +66,19 @@ export async function runEdit(args: string[]): Promise<number> {
     process.stdout.write(`✓ updated metadata for '${name}'\n`);
   }
 
-  if (flags.password) {
-    const pw = await promptPassword(`new password for ${name}: `);
+  const updatePassword = !!(flags.password || flags["password-stdin"]);
+  if (updatePassword) {
+    const pw = flags["password-stdin"]
+      ? await readPasswordFromStdin()
+      : await promptPassword(`new password for ${name}: `);
     await activeKeychain().set(name, pw);
     process.stdout.write(`✓ updated password for '${name}'\n`);
   }
 
-  if (!changed && !flags.password) {
-    process.stderr.write(`dbenv: no changes. pass --password or metadata flags (--host, --port, ...)\n`);
+  if (!changed && !updatePassword) {
+    process.stderr.write(
+      `dbenv: no changes. pass --password / --password-stdin or metadata flags (--host, --port, ...)\n`
+    );
     return 1;
   }
   return 0;
