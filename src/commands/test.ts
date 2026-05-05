@@ -1,12 +1,12 @@
 import { parseFlags } from "../dispatch.ts";
 import { isDbenvError } from "../errors.ts";
-import { resolve } from "../resolve.ts";
+import { resolveInteractive } from "../resolve.ts";
 import { exec } from "../sql.ts";
 
 export async function runTest(args: string[]): Promise<number> {
   const { positional } = parseFlags(args, []);
   const nameOverride = positional[0];
-  const r = await resolve({ nameOverride });
+  const r = await resolveInteractive({ nameOverride });
 
   const start = Bun.nanoseconds();
   try {

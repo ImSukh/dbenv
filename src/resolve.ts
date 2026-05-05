@@ -4,6 +4,7 @@ import type { DbenvFile } from "./dbenv-file.ts";
 import { loadDbenvFile } from "./dbenv-file.ts";
 import { DbenvError } from "./errors.ts";
 import { readPassword } from "./keychain/index.ts";
+import { promptPassword } from "./prompt.ts";
 
 export interface ResolvedConnection {
   name: string;
@@ -57,4 +58,34 @@ export async function resolve(opts: ResolveOptions = {}): Promise<ResolvedConnec
   const password = await readPassword(name);
   const effective: DbenvFile = overrides ?? { connection: name };
   return { name, conn, password, overrides: effective };
+}
+
+export interface InteractiveDeps {
+  /** Whether stdin is a TTY (drives whether we can prompt). */
+  isTty: boolean;
+  /** Password prompt; defaults to the production `promptPassword`. */
+  promptPassword: (message: string) => Promise<string>;
+}
+
+/**
+ * Like {@link resolve}, but if the env-var + keychain lookups both miss AND
+ * stdin is a TTY, prompts the user sudo-style for the password before returning.
+ * Non-TTY (CI/scripted) paths fall through with `password: null` so the caller
+ * still gets a clear failure rather than silently hanging.
+ */
+export async function resolveInteractive(
+  opts: ResolveOptions = {},
+  deps?: InteractiveDeps
+): Promise<ResolvedConnection> {
+  const r = await resolve(opts);
+  if (r.password !== null) return r;
+
+  const d = deps ?? {
+    isTty: process.stdin.isTTY === true,
+    promptPassword,
+  };
+  if (!d.isTty) return r;
+
+  const pw = await d.promptPassword(`password for ${r.name}: `);
+  return { ...r, password: pw };
 }

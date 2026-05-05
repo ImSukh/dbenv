@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _resetMemoryKeychainForTests, memoryKeychain } from "../src/keychain/memory.ts";
 import { setKeychainOverride } from "../src/keychain/index.ts";
-import { resolve } from "../src/resolve.ts";
+import { resolve, resolveInteractive } from "../src/resolve.ts";
 
 let dirs: string[] = [];
 
@@ -73,6 +73,62 @@ describe("resolve", () => {
       config: { connections: { local: { driver: "mysql", host: "h", database: "x" } } },
     });
     expect(r.password).toBeNull();
+  });
+
+  test("resolveInteractive prompts when password is null and stdin is a TTY", async () => {
+    setKeychainOverride(memoryKeychain); // empty
+    const cwd = mkDbenvDir("local");
+    const r = await resolveInteractive(
+      {
+        cwd,
+        config: { connections: { local: { driver: "postgres", host: "h" } } },
+      },
+      { isTty: true, promptPassword: async () => "typed-pw" }
+    );
+    expect(r.password).toBe("typed-pw");
+  });
+
+  test("resolveInteractive does NOT prompt when stdin is not a TTY", async () => {
+    setKeychainOverride(memoryKeychain);
+    const cwd = mkDbenvDir("local");
+    let prompted = false;
+    const r = await resolveInteractive(
+      {
+        cwd,
+        config: { connections: { local: { driver: "postgres", host: "h" } } },
+      },
+      {
+        isTty: false,
+        promptPassword: async () => {
+          prompted = true;
+          return "should-not-be-used";
+        },
+      }
+    );
+    expect(prompted).toBe(false);
+    expect(r.password).toBeNull();
+  });
+
+  test("resolveInteractive returns existing password without prompting", async () => {
+    setKeychainOverride(memoryKeychain);
+    await memoryKeychain.set("local", "from-keychain");
+    const cwd = mkDbenvDir("local");
+    let prompted = false;
+    const r = await resolveInteractive(
+      {
+        cwd,
+        config: { connections: { local: { driver: "postgres", host: "h" } } },
+      },
+      {
+        isTty: true,
+        promptPassword: async () => {
+          prompted = true;
+          return "should-not-be-used";
+        },
+      }
+    );
+    expect(prompted).toBe(false);
+    expect(r.password).toBe("from-keychain");
   });
 
   test("inline .dbenv form skips connections.toml lookup", async () => {
