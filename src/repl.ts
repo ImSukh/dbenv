@@ -1,29 +1,15 @@
 import * as readline from "node:readline";
-import { type Catalog, findTableByRef, formatBanner, loadCatalog } from "./catalog.ts";
+import { isStatementComplete, SQL_KEYWORDS } from "./backends/sqlDefaults.ts";
+import type { BackendSession } from "./backends/types.ts";
+import { type Catalog, findTableByRef, formatBanner } from "./catalog.ts";
 import { classifyContext, parseFromAliases } from "./completion.ts";
-import { renderTable } from "./format.ts";
+import { renderResult } from "./format.ts";
 import { appendHistory, defaultHistoryPath, loadHistory } from "./history.ts";
 import { dispatchMeta, parseMetaCommand } from "./meta.ts";
 import type { ResolvedConnection } from "./resolve.ts";
-import { isStatementComplete, openClient, type ReplClient } from "./sql.ts";
 
-const SQL_KEYWORDS = [
-  "select", "from", "where", "and", "or", "not", "in", "is", "null",
-  "insert", "into", "values", "update", "set", "delete",
-  "create", "table", "index", "view", "drop", "alter", "add", "column",
-  "join", "left", "right", "inner", "outer", "on", "using",
-  "group", "by", "order", "limit", "offset", "having", "distinct",
-  "case", "when", "then", "else", "end",
-  "begin", "commit", "rollback", "savepoint",
-  "with", "as", "union", "all", "intersect", "except",
-  "primary", "key", "foreign", "references", "unique", "default",
-  "true", "false", "asc", "desc", "between", "like", "ilike",
-  "explain", "analyze", "show", "use",
-] as const;
-
-const META_COMMANDS = [
-  "\\q", "\\quit", "\\?", "\\l", "\\d", "\\dt", "\\dn", "\\du",
-  "\\refresh", "\\timing", "\\x",
+const UNIVERSAL_META_COMMANDS = [
+  "\\q", "\\quit", "\\?", "\\refresh", "\\timing", "\\x",
 ] as const;
 
 interface ReplOptions {
@@ -37,54 +23,57 @@ function shortDb(name: string | undefined): string {
 }
 
 export async function runReplLoop(resolved: ResolvedConnection): Promise<number> {
-  let client: ReplClient;
+  const { backend } = resolved;
+
+  let session: BackendSession;
   try {
-    client = await openClient(resolved.conn, resolved.password, resolved.overrides);
+    session = await backend.openSession(resolved.conn, resolved.secret, resolved.overrides);
   } catch (e) {
     process.stderr.write(`dbenv: ${(e as Error).message}\n`);
     return 2;
   }
 
+  const keywords = backend.keywords ?? SQL_KEYWORDS;
+  const metaList = [
+    ...UNIVERSAL_META_COMMANDS,
+    ...Object.keys(backend.metaCommands ?? {}),
+  ].sort();
+
   let catalog: Catalog;
   try {
-    catalog = await loadCatalog(client);
+    catalog = backend.loadCatalog
+      ? await backend.loadCatalog(session)
+      : { driver: backend.id, database: session.database, tables: [] };
   } catch (e) {
     process.stderr.write(
       `dbenv: warning: failed to load table catalog (${(e as Error).message}); ` +
         `tab completion for table names will be unavailable until \\refresh\n`
     );
-    catalog = { driver: client.driver, database: client.database, tables: [] };
+    catalog = { driver: backend.id, database: session.database, tables: [] };
   }
   process.stdout.write(formatBanner(resolved, catalog));
 
-  const dbLabel = shortDb(client.database);
+  const dbLabel = shortDb(session.database);
   const opts: ReplOptions = { timing: false, expanded: false };
 
   const histPath = defaultHistoryPath();
   const history = loadHistory(histPath);
 
   let buffer = "";
-  // Captured below after readline.createInterface so the completer can read the
-  // full current input line (including content past the cursor) — needed so
-  // `select u.<TAB> from users u` can resolve `u` against the FROM clause that
-  // appears after the cursor. The `linePrefix` arg passed to the completer is
-  // only the substring before the cursor.
   let rlRef: readline.Interface | undefined;
 
   const completer = (linePrefix: string): [string[], string] => {
-    // Context kind + prefix-to-replace are based on what's BEFORE the cursor.
     const beforeCursor =
       buffer.length > 0 ? `${buffer}\n${linePrefix}` : linePrefix;
-    const ctx = classifyContext(beforeCursor);
+    const ctx = (backend.classifyContext ?? classifyContext)(beforeCursor);
 
-    // For alias parsing, scan the WHOLE input line (past the cursor too).
     const fullCurrentLine = rlRef?.line ?? linePrefix;
     const fullBuffer =
       buffer.length > 0 ? `${buffer}\n${fullCurrentLine}` : fullCurrentLine;
 
     if (ctx.kind === "meta") {
-      const hits = META_COMMANDS.filter((c) => c.startsWith(ctx.prefix));
-      return [hits.length > 0 ? hits : [...META_COMMANDS], ctx.prefix];
+      const hits = metaList.filter((c) => c.startsWith(ctx.prefix));
+      return [hits.length > 0 ? hits : [...metaList], ctx.prefix];
     }
 
     if (ctx.kind === "table" && catalog.tables.length > 0) {
@@ -105,12 +94,11 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
           .filter((n) => n.toLowerCase().startsWith(lower));
         return [hits, ctx.prefix];
       }
-      // Identifier doesn't resolve to a known table — fall through to keyword.
     }
 
     if (ctx.prefix.length === 0) return [[], ctx.prefix];
     const lower = ctx.prefix.toLowerCase();
-    const hits = SQL_KEYWORDS.filter((k) => k.startsWith(lower));
+    const hits = keywords.filter((k) => k.startsWith(lower));
     return [hits, ctx.prefix];
   };
 
@@ -125,11 +113,6 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
   });
   rlRef = rl;
 
-  // Override readline's built-in tab handling so the menu shows on the FIRST
-  // tab when there's no longest-common-prefix to insert. node:readline's
-  // default is bash-compatible (single tab inserts LCP, double tab shows the
-  // menu); for SQL completion we want bash's `show-all-if-ambiguous` behaviour
-  // since SQL columns rarely share a useful common prefix.
   installImmediateTabCompletion(rl, completer);
 
   let lastHistEntry = history[history.length - 1] ?? "";
@@ -153,6 +136,8 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
     }
   });
 
+  const isComplete = backend.isInputComplete ?? isStatementComplete;
+
   const exitCode = await new Promise<number>((resolveOuter) => {
     let pending: Promise<void> = Promise.resolve();
 
@@ -167,7 +152,7 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
     const handleLine = async (line: string): Promise<void> => {
       const meta = buffer.length === 0 ? parseMetaCommand(line) : null;
       if (meta !== null) {
-        const r = dispatchMeta(client.driver, meta);
+        const r = dispatchMeta(backend, meta);
         if (r.kind === "exit") {
           rl.close();
           return;
@@ -183,7 +168,9 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
           await runAndPrint(r.sql);
         } else if (r.kind === "refresh") {
           try {
-            catalog = await loadCatalog(client);
+            catalog = backend.loadCatalog
+              ? await backend.loadCatalog(session)
+              : { driver: backend.id, database: session.database, tables: [] };
             process.stdout.write(formatBanner(resolved, catalog));
           } catch (e) {
             process.stderr.write(`refresh failed: ${(e as Error).message}\n`);
@@ -195,7 +182,7 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
       }
 
       buffer += (buffer.length === 0 ? "" : "\n") + line;
-      if (!isStatementComplete(buffer)) {
+      if (!isComplete(buffer)) {
         setPrompt();
         rl.prompt();
         return;
@@ -212,8 +199,8 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
     const runAndPrint = async (sqlText: string): Promise<void> => {
       const start = opts.timing ? Bun.nanoseconds() : 0;
       try {
-        const result = await client.runStatement(sqlText);
-        process.stdout.write(renderTable(result.rows, result.columns));
+        const result = await session.runStatement(sqlText);
+        process.stdout.write(renderResult(result));
         if (opts.timing) {
           const ms = ((Bun.nanoseconds() - start) / 1_000_000).toFixed(1);
           process.stdout.write(`Time: ${ms} ms\n`);
@@ -230,7 +217,7 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
     };
   });
 
-  await client.close();
+  await session.close();
   return exitCode;
 }
 
@@ -245,25 +232,13 @@ function uniqueTableCandidates(catalog: Catalog): string[] {
 
 type Completer = (linePrefix: string) => [string[], string];
 
-/**
- * Replace node:readline's default tab handler with one that shows the match
- * menu on the FIRST tab when the longest common prefix doesn't extend the
- * input. The default is bash-compatible (silent first tab when LCP equals
- * input, menu only on the second tab); we deviate so SQL column completion
- * feels responsive.
- *
- * Uses the private `_ttyWrite` hook on the Interface — same mechanism used by
- * many TUI libraries that need custom keypress behaviour. If a future
- * Bun/Node release rearranges the internals this falls back to native
- * behaviour gracefully (the override no-ops).
- */
 function installImmediateTabCompletion(
   rl: readline.Interface,
   completer: Completer
 ): void {
   const internal = (rl as unknown as { _ttyWrite?: (s: string, key: KeyMeta) => unknown });
   const original = internal._ttyWrite?.bind(rl);
-  if (!original) return; // unsupported runtime — keep default behaviour
+  if (!original) return;
 
   internal._ttyWrite = function (this: unknown, s: string, key: KeyMeta) {
     if (key && key.name === "tab" && !key.shift && !key.ctrl && !key.meta) {
@@ -298,7 +273,6 @@ function handleTab(rl: readline.Interface, completer: Completer): void {
   const lcp = longestCommonPrefix(hits);
 
   if (lcp.length > completeOn.length) {
-    // Single match (or shared prefix) — extend the input in-place.
     const insert = lcp.slice(completeOn.length);
     internal.line = line.slice(0, cursor) + insert + line.slice(cursor);
     internal.cursor = cursor + insert.length;
@@ -306,12 +280,10 @@ function handleTab(rl: readline.Interface, completer: Completer): void {
     return;
   }
 
-  if (hits.length === 1) return; // exact single match, nothing to add
+  if (hits.length === 1) return;
 
-  // Multiple matches with no further LCP — show menu now.
   const width = (process.stdout as unknown as { columns?: number }).columns ?? 80;
   process.stdout.write("\n" + formatMatchesGrid(hits, width) + "\n");
-  // Redraw the prompt + line + cursor.
   if (typeof internal._refreshLine === "function") {
     internal._refreshLine();
   } else {

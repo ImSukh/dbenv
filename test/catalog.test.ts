@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { getBackend } from "../src/backends/registry.ts";
 import {
   type Catalog,
   type TableRef,
@@ -19,7 +20,9 @@ function mkResolved(): ResolvedConnection {
       database: "dbenv",
       sslmode: "disable",
     },
+    backend: getBackend("postgres"),
     password: null,
+    secret: { kind: "none" },
     overrides: { connection: "dbenv-test" },
   };
 }

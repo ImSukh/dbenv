@@ -1,14 +1,19 @@
+import { getBackend } from "./backends/registry.ts";
+import type { Backend, ResolvedSecret } from "./backends/types.ts";
 import type { Config, Connection } from "./config.ts";
 import { loadConfig } from "./config.ts";
 import type { DbenvFile } from "./dbenv-file.ts";
 import { loadDbenvFile } from "./dbenv-file.ts";
 import { DbenvError } from "./errors.ts";
-import { readPassword } from "./keychain/index.ts";
+import { readSecret } from "./keychain/index.ts";
 import { promptPassword } from "./prompt.ts";
 
 export interface ResolvedConnection {
   name: string;
   conn: Connection;
+  backend: Backend;
+  secret: ResolvedSecret;
+  /** Convenience: secret.value when kind="password", null otherwise. */
   password: string | null;
   overrides: DbenvFile;
 }
@@ -55,9 +60,46 @@ export async function resolve(opts: ResolveOptions = {}): Promise<ResolvedConnec
     conn = found;
   }
 
-  const password = await readPassword(name);
+  const backend = getBackend(conn.driver);
+  const secret = await resolveSecret(name, backend, conn);
   const effective: DbenvFile = overrides ?? { connection: name };
-  return { name, conn, password, overrides: effective };
+  return {
+    name,
+    conn,
+    backend,
+    secret,
+    password: secret.kind === "password" ? secret.value : null,
+    overrides: effective,
+  };
+}
+
+async function resolveSecret(
+  name: string,
+  backend: Backend,
+  conn: Connection
+): Promise<ResolvedSecret> {
+  switch (backend.credentialKind.kind) {
+    case "password": {
+      const v = await readSecret(name);
+      return v !== null ? { kind: "password", value: v } : { kind: "none" };
+    }
+    case "connection-string": {
+      const v = await readSecret(name);
+      return v !== null ? { kind: "connection-string", value: v } : { kind: "none" };
+    }
+    case "keyfile-path": {
+      const fromConn = conn.params?.key_file;
+      if (fromConn) return { kind: "keyfile-path", path: fromConn };
+      const fromKeychain = await readSecret(name);
+      return fromKeychain !== null
+        ? { kind: "keyfile-path", path: fromKeychain }
+        : { kind: "none" };
+    }
+    case "ambient":
+      return { kind: "ambient" };
+    case "none":
+      return { kind: "none" };
+  }
 }
 
 export interface InteractiveDeps {
@@ -68,17 +110,20 @@ export interface InteractiveDeps {
 }
 
 /**
- * Like {@link resolve}, but if the env-var + keychain lookups both miss AND
- * stdin is a TTY, prompts the user sudo-style for the password before returning.
- * Non-TTY (CI/scripted) paths fall through with `password: null` so the caller
- * still gets a clear failure rather than silently hanging.
+ * Like {@link resolve}, but if the password lookup misses AND the backend
+ * uses password auth AND stdin is a TTY, prompts the user sudo-style for
+ * the password before returning. Non-TTY (CI/scripted) paths fall through
+ * with a "none" secret so the caller still gets a clear failure rather
+ * than silently hanging. Backends with ambient/none credentialKind never
+ * prompt.
  */
 export async function resolveInteractive(
   opts: ResolveOptions = {},
   deps?: InteractiveDeps
 ): Promise<ResolvedConnection> {
   const r = await resolve(opts);
-  if (r.password !== null) return r;
+  if (r.backend.credentialKind.kind !== "password") return r;
+  if (r.secret.kind === "password") return r;
 
   const d = deps ?? {
     isTty: process.stdin.isTTY === true,
@@ -87,5 +132,5 @@ export async function resolveInteractive(
   if (!d.isTty) return r;
 
   const pw = await d.promptPassword(`password for ${r.name}: `);
-  return { ...r, password: pw };
+  return { ...r, secret: { kind: "password", value: pw }, password: pw };
 }

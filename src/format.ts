@@ -1,3 +1,5 @@
+import type { Result } from "./backends/types.ts";
+
 export type Row = Record<string, unknown>;
 
 const MAX_COL_WIDTH = 80;
@@ -36,6 +38,39 @@ export function rowCountFooter(n: number): string {
 
 export interface RenderOptions {
   maxColumnWidth?: number;
+}
+
+/**
+ * Render a backend Result. SQL backends emit shape="rows" (existing tabular
+ * output, identical to today). Non-tabular backends (future Mongo/Dynamo)
+ * emit shape="documents" or "scalar".
+ */
+export function renderResult(result: Result, options: RenderOptions = {}): string {
+  switch (result.shape) {
+    case "rows":
+      return renderTable(result.rows, result.columns, options);
+    case "documents":
+      return renderDocuments(result.documents ?? []);
+    case "scalar": {
+      const v = result.rows[0]?.[result.columns[0] ?? ""];
+      return v === undefined ? "" : renderValue(v) + "\n";
+    }
+    case "empty":
+      return rowCountFooter(0) + "\n";
+  }
+}
+
+function renderDocuments(docs: ReadonlyArray<Record<string, unknown>>): string {
+  if (docs.length === 0) return rowCountFooter(0) + "\n";
+  let out = "";
+  docs.forEach((doc, i) => {
+    out += `-[ record ${i + 1} ]${"-".repeat(40)}\n`;
+    for (const [k, v] of Object.entries(doc)) {
+      out += `${k} | ${renderValue(v)}\n`;
+    }
+  });
+  out += rowCountFooter(docs.length) + "\n";
+  return out;
 }
 
 export function renderTable(

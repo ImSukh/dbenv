@@ -1,9 +1,8 @@
 import { classify } from "./dispatch.ts";
 import { isDbenvError } from "./errors.ts";
-import { renderTable } from "./format.ts";
+import { renderResult } from "./format.ts";
 import { runReplLoop } from "./repl.ts";
 import { resolveInteractive } from "./resolve.ts";
-import { exec, execScript } from "./sql.ts";
 
 import { runAdd } from "./commands/add.ts";
 import { runCurrent } from "./commands/current.ts";
@@ -74,8 +73,8 @@ async function dispatchSubcommand(name: string, args: string[]): Promise<number>
 
 async function runSql(sql: string): Promise<number> {
   const r = await resolveInteractive();
-  const result = await exec(r.conn, r.password, r.overrides, sql);
-  process.stdout.write(renderTable(result.rows, result.columns));
+  const result = await r.backend.execute(r.conn, r.secret, r.overrides, sql);
+  process.stdout.write(renderResult(result));
   return 0;
 }
 
@@ -83,8 +82,8 @@ async function runStdin(): Promise<number> {
   const r = await resolveInteractive();
   const script = await new Response(process.stdin as unknown as ReadableStream).text();
   if (script.trim().length === 0) return 0;
-  const result = await execScript(r.conn, r.password, r.overrides, script);
-  process.stdout.write(renderTable(result.rows, result.columns));
+  const result = await r.backend.execute(r.conn, r.secret, r.overrides, script);
+  process.stdout.write(renderResult(result));
   return 0;
 }
 

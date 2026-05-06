@@ -1,13 +1,14 @@
 import { chmodSync, mkdirSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
-import { normalizeDriver, type SupportedDriver } from "./drivers.ts";
+import { getBackend } from "./backends/registry.ts";
+import type { DriverId } from "./backends/types.ts";
 import { DbenvError } from "./errors.ts";
 import * as toml from "./toml.ts";
 
-export type Driver = SupportedDriver;
+export type Driver = DriverId;
 
 export interface Connection {
-  driver: Driver;
+  driver: DriverId;
   host?: string;
   port?: number;
   user?: string;
@@ -92,9 +93,9 @@ function normalizeConnection(name: string, entry: unknown): Connection {
   if (typeof e.driver !== "string") {
     throw new DbenvError(`connection '${name}': missing or non-string 'driver'`);
   }
-  let driver: SupportedDriver;
+  let backend;
   try {
-    driver = normalizeDriver(e.driver);
+    backend = getBackend(e.driver);
   } catch (err) {
     throw new DbenvError(
       `connection '${name}': ${(err as Error).message} ` +
@@ -102,36 +103,5 @@ function normalizeConnection(name: string, entry: unknown): Connection {
       { code: "E_UNSUPPORTED_DRIVER", exitCode: 2 }
     );
   }
-  const conn: Connection = { driver };
-  if (e.host !== undefined) conn.host = assertString(name, "host", e.host);
-  if (e.port !== undefined) conn.port = assertInt(name, "port", e.port);
-  if (e.user !== undefined) conn.user = assertString(name, "user", e.user);
-  if (e.database !== undefined) conn.database = assertString(name, "database", e.database);
-  if (e.sslmode !== undefined) conn.sslmode = assertString(name, "sslmode", e.sslmode);
-  if (e.params !== undefined) {
-    if (typeof e.params !== "object" || e.params === null || Array.isArray(e.params)) {
-      throw new DbenvError(`connection '${name}': 'params' must be a table`);
-    }
-    const params: Record<string, string> = {};
-    for (const [k, v] of Object.entries(e.params as Record<string, unknown>)) {
-      if (typeof v !== "string") {
-        throw new DbenvError(`connection '${name}': params.${k} must be a string`);
-      }
-      params[k] = v;
-    }
-    conn.params = params;
-  }
-  return conn;
-}
-
-function assertString(name: string, field: string, v: unknown): string {
-  if (typeof v !== "string") throw new DbenvError(`connection '${name}': '${field}' must be a string`);
-  return v;
-}
-
-function assertInt(name: string, field: string, v: unknown): number {
-  if (typeof v !== "number" || !Number.isInteger(v)) {
-    throw new DbenvError(`connection '${name}': '${field}' must be an integer`);
-  }
-  return v;
+  return backend.validate(name, e);
 }

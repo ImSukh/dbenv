@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { getBackend } from "../src/backends/registry.ts";
 import { dispatchMeta, parseMetaCommand } from "../src/meta.ts";
+
+const pg = getBackend("postgres");
+const my = getBackend("mysql");
 
 describe("parseMetaCommand", () => {
   test("non-backslash returns null", () => {
@@ -27,12 +31,12 @@ describe("parseMetaCommand", () => {
 
 describe("dispatchMeta", () => {
   test("\\q exits", () => {
-    expect(dispatchMeta("postgres", { cmd: "\\q", args: [] })).toEqual({ kind: "exit" });
-    expect(dispatchMeta("postgres", { cmd: "\\quit", args: [] })).toEqual({ kind: "exit" });
+    expect(dispatchMeta(pg, { cmd: "\\q", args: [] })).toEqual({ kind: "exit" });
+    expect(dispatchMeta(pg, { cmd: "\\quit", args: [] })).toEqual({ kind: "exit" });
   });
 
   test("\\? returns help message", () => {
-    const r = dispatchMeta("postgres", { cmd: "\\?", args: [] });
+    const r = dispatchMeta(pg, { cmd: "\\?", args: [] });
     expect(r.kind).toBe("message");
     if (r.kind === "message") {
       expect(r.text).toContain("\\q");
@@ -41,25 +45,25 @@ describe("dispatchMeta", () => {
   });
 
   test("\\l on postgres returns pg_database query", () => {
-    const r = dispatchMeta("postgres", { cmd: "\\l", args: [] });
+    const r = dispatchMeta(pg, { cmd: "\\l", args: [] });
     expect(r.kind).toBe("query");
     if (r.kind === "query") expect(r.sql.toLowerCase()).toContain("pg_database");
   });
 
   test("\\l on mysql returns SHOW DATABASES", () => {
-    const r = dispatchMeta("mysql", { cmd: "\\l", args: [] });
+    const r = dispatchMeta(my, { cmd: "\\l", args: [] });
     expect(r.kind).toBe("query");
     if (r.kind === "query") expect(r.sql).toBe("SHOW DATABASES");
   });
 
   test("\\d with no args lists tables (postgres)", () => {
-    const r = dispatchMeta("postgres", { cmd: "\\d", args: [] });
+    const r = dispatchMeta(pg, { cmd: "\\d", args: [] });
     expect(r.kind).toBe("query");
     if (r.kind === "query") expect(r.sql.toLowerCase()).toContain("pg_tables");
   });
 
   test("\\d <name> describes a relation (postgres)", () => {
-    const r = dispatchMeta("postgres", { cmd: "\\d", args: ["users"] });
+    const r = dispatchMeta(pg, { cmd: "\\d", args: ["users"] });
     expect(r.kind).toBe("query");
     if (r.kind === "query") {
       expect(r.sql.toLowerCase()).toContain("pg_attribute");
@@ -68,41 +72,40 @@ describe("dispatchMeta", () => {
   });
 
   test("\\d strips suspicious chars from relation name", () => {
-    const r = dispatchMeta("postgres", { cmd: "\\d", args: ["users; drop table x"] });
+    const r = dispatchMeta(pg, { cmd: "\\d", args: ["users; drop table x"] });
     expect(r.kind).toBe("query");
     if (r.kind === "query") {
-      // semicolon and space should be stripped from the embedded literal
       expect(r.sql).not.toContain("drop table");
     }
   });
 
   test("\\dn on mysql falls back to SHOW DATABASES", () => {
-    const r = dispatchMeta("mysql", { cmd: "\\dn", args: [] });
+    const r = dispatchMeta(my, { cmd: "\\dn", args: [] });
     expect(r.kind).toBe("query");
     if (r.kind === "query") expect(r.sql).toBe("SHOW DATABASES");
   });
 
   test("\\timing on/off returns set", () => {
-    expect(dispatchMeta("postgres", { cmd: "\\timing", args: ["on"] })).toEqual({
+    expect(dispatchMeta(pg, { cmd: "\\timing", args: ["on"] })).toEqual({
       kind: "set", option: "timing", value: true,
     });
-    expect(dispatchMeta("postgres", { cmd: "\\timing", args: ["off"] })).toEqual({
+    expect(dispatchMeta(pg, { cmd: "\\timing", args: ["off"] })).toEqual({
       kind: "set", option: "timing", value: false,
     });
   });
 
   test("\\timing without arg → error", () => {
-    const r = dispatchMeta("postgres", { cmd: "\\timing", args: [] });
+    const r = dispatchMeta(pg, { cmd: "\\timing", args: [] });
     expect(r.kind).toBe("error");
   });
 
   test("\\timing with bogus arg → error", () => {
-    const r = dispatchMeta("postgres", { cmd: "\\timing", args: ["maybe"] });
+    const r = dispatchMeta(pg, { cmd: "\\timing", args: ["maybe"] });
     expect(r.kind).toBe("error");
   });
 
   test("unknown meta-command → error", () => {
-    const r = dispatchMeta("postgres", { cmd: "\\nope", args: [] });
+    const r = dispatchMeta(pg, { cmd: "\\nope", args: [] });
     expect(r.kind).toBe("error");
     if (r.kind === "error") expect(r.text).toContain("\\?");
   });

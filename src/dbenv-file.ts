@@ -1,6 +1,22 @@
-import { normalizeDriver, type SupportedDriver } from "./drivers.ts";
+import { normalizeDriver, tryGetBackend } from "./backends/registry.ts";
+import type { DriverId } from "./backends/types.ts";
 import { DbenvError } from "./errors.ts";
 import * as toml from "./toml.ts";
+
+/** Standard fields recognized at the top level of an inline `.dbenv` block. */
+const STANDARD_FIELDS = new Set([
+  "connection",
+  "schema",
+  "role",
+  "search_path",
+  "driver",
+  "host",
+  "port",
+  "user",
+  "database",
+  "sslmode",
+  "params",
+]);
 
 export interface DbenvFile {
   connection: string;
@@ -10,7 +26,7 @@ export interface DbenvFile {
   search_path?: string;
   // Optional inline connection definition. When `driver` is set, the .dbenv
   // is treated as self-contained and the connections.toml lookup is skipped.
-  driver?: SupportedDriver;
+  driver?: DriverId;
   host?: string;
   port?: number;
   user?: string;
@@ -65,6 +81,9 @@ export function parseDbenvText(text: string, source = "<string>"): DbenvFile | n
 
   if (parsed.driver !== undefined) {
     if (typeof parsed.driver !== "string") throw new DbenvError(`${source}: 'driver' must be a string`);
+    if (!tryGetBackend(parsed.driver)) {
+      throw new DbenvError(`${source}: driver '${parsed.driver}' is not supported`);
+    }
     try {
       out.driver = normalizeDriver(parsed.driver);
     } catch (e) {
@@ -93,17 +112,31 @@ export function parseDbenvText(text: string, source = "<string>"): DbenvFile | n
     if (typeof parsed.sslmode !== "string") throw new DbenvError(`${source}: 'sslmode' must be a string`);
     out.sslmode = parsed.sslmode;
   }
+
+  // Backend-specific keys: explicit `params` table OR top-level keys we don't recognize.
+  // Top-level pass-through keeps inline `.dbenv` ergonomic for new backends without
+  // needing a `[params]` section. String-typed values only.
+  const params: Record<string, string> = {};
   if (parsed.params !== undefined) {
     if (typeof parsed.params !== "object" || parsed.params === null || Array.isArray(parsed.params)) {
       throw new DbenvError(`${source}: 'params' must be a table`);
     }
-    const params: Record<string, string> = {};
     for (const [k, v] of Object.entries(parsed.params as Record<string, unknown>)) {
       if (typeof v !== "string") throw new DbenvError(`${source}: params.${k} must be a string`);
       params[k] = v;
     }
-    out.params = params;
   }
+  for (const [k, v] of Object.entries(parsed)) {
+    if (STANDARD_FIELDS.has(k)) continue;
+    if (typeof v !== "string") {
+      throw new DbenvError(
+        `${source}: unrecognized key '${k}' must be a string ` +
+          `(backend-specific keys are passed into params)`
+      );
+    }
+    params[k] = v;
+  }
+  if (Object.keys(params).length > 0) out.params = params;
 
   return out;
 }

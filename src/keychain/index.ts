@@ -12,13 +12,31 @@ export interface Keychain {
 
 export const SERVICE_NAME = "dbenv";
 
+/** Canonical env var: DBENV_PASSWORD_<NAME>. Kept for back-compat. */
 export function envVarFor(name: string): string {
   return `DBENV_PASSWORD_${name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
 }
 
+/** Alternate env var: DBENV_SECRET_<NAME>. Preferred for non-password secrets. */
+export function envVarSecretFor(name: string): string {
+  return `DBENV_SECRET_${name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+}
+
+/** Backward-compat alias for `envVarFor`. */
+export function envVarPasswordFor(name: string): string {
+  return envVarFor(name);
+}
+
+export function getEnvSecret(name: string): string | null {
+  const password = Bun.env[envVarFor(name)];
+  if (password && password.length > 0) return password;
+  const secret = Bun.env[envVarSecretFor(name)];
+  return secret && secret.length > 0 ? secret : null;
+}
+
+/** Backward-compat alias for getEnvSecret (returns env-var password lookup). */
 export function getEnvPassword(name: string): string | null {
-  const v = Bun.env[envVarFor(name)];
-  return v && v.length > 0 ? v : null;
+  return getEnvSecret(name);
 }
 
 export function getKeychain(): Keychain {
@@ -49,8 +67,13 @@ export function activeKeychain(): Keychain {
 }
 
 /** Reads env-var override first, then falls back to the keychain. */
-export async function readPassword(name: string): Promise<string | null> {
-  const fromEnv = getEnvPassword(name);
+export async function readSecret(name: string): Promise<string | null> {
+  const fromEnv = getEnvSecret(name);
   if (fromEnv !== null) return fromEnv;
   return activeKeychain().get(name);
+}
+
+/** Backward-compat alias for `readSecret`. */
+export async function readPassword(name: string): Promise<string | null> {
+  return readSecret(name);
 }
