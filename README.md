@@ -31,8 +31,7 @@ Connections for other drivers (sqlite3, mssql, oracle, cockroachdb, clickhouse, 
 
 ## Install
 
-- macOS: `brew install ImSukh/tap/dbenv`
-- Linux / macOS generic: `curl -fsSL https://raw.githubusercontent.com/ImSukh/dbenv/main/scripts/install.sh | sh`
+- Linux / macOS: `curl -fsSL https://raw.githubusercontent.com/ImSukh/dbenv/main/scripts/install.sh | sh`
 - From source: `bun install && bun run build` (requires [Bun](https://bun.sh) ≥ 1.2.21)
 
 Verify: `dbenv doctor`
