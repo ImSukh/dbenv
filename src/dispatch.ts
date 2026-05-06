@@ -9,6 +9,7 @@ export const RESERVED_SUBCOMMANDS = new Set<string>([
   "current",
   "test",
   "doctor",
+  "self-update",
   "help",
   "version",
 ]);

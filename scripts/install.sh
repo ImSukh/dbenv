@@ -78,12 +78,3 @@ case ":$PATH:" in
   *":${INSTALL_DIR}:"*) ;;
   *) say "! ${INSTALL_DIR} is not in PATH. add: export PATH=\"${INSTALL_DIR}:\$PATH\"" ;;
 esac
-
-if ! command -v usql >/dev/null 2>&1; then
-  cat <<EOF
-
-dbenv requires 'usql' at runtime. install it:
-  macOS:   brew install xo/xo/usql
-  linux:   https://github.com/xo/usql/releases   (or: dbenv doctor --install-usql)
-EOF
-fi
