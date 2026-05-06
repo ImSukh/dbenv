@@ -1,4 +1,5 @@
 import { DbenvError } from "../errors.ts";
+import { bigqueryBackend } from "./bigquery.ts";
 import { mysqlBackend } from "./mysql.ts";
 import { postgresBackend } from "./postgres.ts";
 import type { Backend, DriverId } from "./types.ts";
@@ -14,6 +15,7 @@ function registerBackend(b: Backend): void {
 
 registerBackend(postgresBackend);
 registerBackend(mysqlBackend);
+registerBackend(bigqueryBackend);
 
 /** Look up a backend by id or alias. Throws DbenvError if unknown. */
 export function getBackend(driver: string): Backend {

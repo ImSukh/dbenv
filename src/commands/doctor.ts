@@ -1,4 +1,5 @@
 import { statSync } from "node:fs";
+import { tryGetBackend } from "../backends/registry.ts";
 import { loadConfig, configPath } from "../config.ts";
 import { parseFlags } from "../dispatch.ts";
 
@@ -66,12 +67,52 @@ export async function runDoctor(args: string[]): Promise<number> {
     line(`✗ failed to load config: ${(e as Error).message}`);
   }
 
+  // Per-backend health checks: only run for backends that actually appear in
+  // the user's connections.toml so users with only postgres aren't bothered
+  // about gcloud, etc.
+  const backendsInUse = await collectBackendsInUse();
+  const backendChecks: Record<string, unknown> = {};
+  for (const backend of backendsInUse) {
+    if (!backend.doctor) continue;
+    try {
+      const checks = await backend.doctor();
+      const driverChecks: Record<string, boolean> = {};
+      for (const c of checks) {
+        line(c.line);
+        driverChecks[c.name] = c.ok;
+        if (!c.ok) ok = false;
+      }
+      backendChecks[backend.id] = driverChecks;
+    } catch (e) {
+      ok = false;
+      line(`✗ ${backend.id} doctor failed: ${(e as Error).message}`);
+    }
+  }
+  if (Object.keys(backendChecks).length > 0) report.backends = backendChecks;
+
   if (flags.json) {
     report.ok = ok;
     process.stdout.write(JSON.stringify(report, null, 2) + "\n");
   }
 
   return ok ? 0 : 1;
+}
+
+async function collectBackendsInUse() {
+  try {
+    const cfg = await loadConfig();
+    const seen = new Set<string>();
+    const backends = [];
+    for (const conn of Object.values(cfg.connections)) {
+      if (seen.has(conn.driver)) continue;
+      seen.add(conn.driver);
+      const b = tryGetBackend(conn.driver);
+      if (b) backends.push(b);
+    }
+    return backends;
+  } catch {
+    return [];
+  }
 }
 
 function line(s: string): void {

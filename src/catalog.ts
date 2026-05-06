@@ -91,12 +91,18 @@ export function formatBanner(resolved: ResolvedConnection, catalog: Catalog): st
 
   lines.push(topLine(` ${name} (${conn.driver}) `));
 
-  const hostport = conn.host
-    ? `${conn.host}${conn.port ? `:${conn.port}` : ""}`
-    : "(no host)";
-  lines.push(boxLine(`host:      ${hostport}`));
+  if (conn.host) {
+    const hostport = `${conn.host}${conn.port ? `:${conn.port}` : ""}`;
+    lines.push(boxLine(`host:      ${hostport}`));
+  }
   if (conn.database) lines.push(boxLine(`database:  ${conn.database}`));
   if (conn.user) lines.push(boxLine(`user:      ${conn.user}`));
+  if (conn.params) {
+    for (const [k, v] of Object.entries(conn.params)) {
+      const label = (k + ":").padEnd(11);
+      lines.push(boxLine(`${label}${v}`));
+    }
+  }
 
   lines.push(midLine(` tables (${catalog.tables.length}) `));
 
