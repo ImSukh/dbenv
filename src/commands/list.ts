@@ -28,25 +28,32 @@ export async function runList(args: string[]): Promise<number> {
 
   const current = (await loadDbenvFile(process.cwd()))?.connection;
 
-  const rows: string[][] = [["", "NAME", "DRIVER", "HOST", "USER", "DATABASE"]];
+  const rows: string[][] = [["", "NAME", "DRIVER", "TARGET", "USER", "DATABASE"]];
   for (const n of names) {
     const c = cfg.connections[n]!;
     rows.push([
       n === current ? "*" : " ",
       n,
       c.driver,
-      hostPort(c.host, c.port),
+      targetFor(c),
       c.user ?? "-",
-      c.database ?? "-",
+      c.database ?? c.params?.dataset ?? "-",
     ]);
   }
   process.stdout.write(renderTable(rows) + "\n");
   return 0;
 }
 
-function hostPort(host: string | undefined, port: number | undefined): string {
-  if (!host) return "-";
-  return port ? `${host}:${port}` : host;
+function targetFor(c: { host?: string; port?: number; params?: Record<string, string> }): string {
+  if (c.host) return c.port ? `${c.host}:${c.port}` : c.host;
+  if (c.params?.project) {
+    const { project, dataset, location } = c.params;
+    let s = project;
+    if (dataset) s += `.${dataset}`;
+    if (location) s += `@${location}`;
+    return s;
+  }
+  return "-";
 }
 
 function renderTable(rows: string[][]): string {

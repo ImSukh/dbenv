@@ -1,6 +1,6 @@
 # dbenv
 
-Run SQL against Postgres and MySQL using credentials from your OS keychain, scoped by a `.dbenv` file in the current directory. Built on [Bun's native SQL drivers](https://bun.com/docs/runtime/sql) — no external client required.
+Run SQL against Postgres, MySQL, and BigQuery using credentials from your OS keychain (or `gcloud` for BigQuery), scoped by a `.dbenv` file in the current directory. Built on [Bun's native SQL drivers](https://bun.com/docs/runtime/sql) for Postgres/MySQL and the BigQuery REST API for BigQuery — no external client required.
 
 ```sh
 $ cd ~/work/api
@@ -25,6 +25,7 @@ Under the hood, dbenv resolves `.dbenv` → connection metadata → password, op
 
 - **postgres** (aliases: `postgresql`, `pg`)
 - **mysql** (alias: `mariadb`)
+- **bigquery** (alias: `bq`) — auth via `gcloud auth print-access-token`
 
 Connections for other drivers (sqlite3, mssql, oracle, cockroachdb, clickhouse, snowflake) are rejected at config-load time. If you have legacy entries in `~/.config/dbenv/connections.toml`, run `dbenv remove <name>` or edit the file by hand.
 
@@ -82,6 +83,17 @@ sslmode = "disable"
 # password still comes from $DBENV_PASSWORD_DBENV_TEST or the keychain entry "dbenv-test"
 ```
 
+For BigQuery, the inline form takes `project` (required), `location`, and `dataset`:
+
+```toml
+connection = "bq-analytics"
+driver = "bigquery"
+project = "my-gcp-project"
+location = "US"
+dataset = "analytics"   # optional default dataset for unqualified table refs
+# auth comes from `gcloud auth print-access-token` — no password
+```
+
 ## REPL
 
 `dbenv` (no args, in a TTY) opens an interactive shell bound to the resolved connection. It uses one reserved Bun.sql connection so `SET`, temporary tables, and transactions persist across statements.
@@ -112,8 +124,8 @@ Meta-commands:
 | `\d` | list tables in current schema |
 | `\d <name>` | describe a relation |
 | `\dt` | list tables |
-| `\dn` | list schemas (postgres) / databases (mysql) |
-| `\du` | list roles (postgres) / users (mysql) |
+| `\dn` | list schemas (postgres) / databases (mysql) / datasets (bigquery) |
+| `\du` | list roles (postgres) / users (mysql) — n/a for bigquery |
 | `\timing on\|off` | toggle query timing |
 | `\x on\|off` | toggle expanded display (placeholder) |
 
@@ -145,6 +157,27 @@ dbenv has no `--password <value>` flag — passing secrets as CLI arguments leak
 ### TLS / sslmode (postgres)
 
 Bun.sql maps `sslmode` to its `tls` option. Supported values: `disable`, `prefer`, `require`, `verify-ca`, `verify-full`. The legacy libpq value `allow` is rejected with a clear error.
+
+### BigQuery
+
+dbenv calls the BigQuery REST API directly. Auth comes from `gcloud auth print-access-token` — no service-account JSON or SDK dependency. Prerequisite: install [`gcloud`](https://cloud.google.com/sdk/docs/install) and run `gcloud auth login` once.
+
+```sh
+$ dbenv add bq-prod --driver bq --project my-gcp-project --location US --dataset analytics --no-test --yes
+$ cd ~/work/analytics
+$ echo "bq-prod" > .dbenv
+$ dbenv "select count(*) as n from orders"
+ n
+---
+ 4321
+(1 row)
+```
+
+Connection metadata: `project` is required; `location` (e.g. `US`, `EU`, `us-central1`) is needed for non-US datasets; `dataset` is the optional default dataset for unqualified table references.
+
+REPL meta-commands map to BigQuery's `INFORMATION_SCHEMA`: `\dn` lists schemas, `\dt` lists tables in the default dataset, `\d <table>` describes columns. `\du` is intentionally absent — IAM members aren't usefully queryable.
+
+Each statement is its own job (no session affinity in v1). `SET` and temp-table state do not persist across REPL statements. Service-account-file auth and BigQuery sessions are tracked as follow-ups.
 
 Windows: use WSL for now. Native support is deferred.
 
