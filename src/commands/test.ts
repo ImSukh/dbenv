@@ -1,7 +1,6 @@
 import { parseFlags } from "../dispatch.ts";
 import { isDbenvError } from "../errors.ts";
 import { resolveInteractive } from "../resolve.ts";
-import { exec } from "../sql.ts";
 
 export async function runTest(args: string[]): Promise<number> {
   const { positional } = parseFlags(args, []);
@@ -10,7 +9,7 @@ export async function runTest(args: string[]): Promise<number> {
 
   const start = Bun.nanoseconds();
   try {
-    await exec(r.conn, r.password, r.overrides, "select 1");
+    await r.backend.execute(r.conn, r.secret, r.overrides, "select 1");
   } catch (e) {
     const elapsedMs = ((Bun.nanoseconds() - start) / 1_000_000).toFixed(1);
     const msg = isDbenvError(e) ? e.message : (e as Error).message;

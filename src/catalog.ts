@@ -1,5 +1,5 @@
+import type { BackendSession } from "./backends/types.ts";
 import type { ResolvedConnection } from "./resolve.ts";
-import type { ReplClient } from "./sql.ts";
 
 export interface ColumnRef {
   name: string;
@@ -16,40 +16,22 @@ export interface TableRef {
 }
 
 export interface Catalog {
-  driver: "postgres" | "mysql";
+  driver: string;
   database: string | undefined;
   tables: TableRef[];
 }
 
-export async function loadCatalog(client: ReplClient): Promise<Catalog> {
-  const sql = catalogQuery(client.driver);
-  const result = await client.runStatement(sql);
-  const tables = groupColumnsByTable(result.rows);
-  return { driver: client.driver, database: client.database, tables };
-}
-
-function catalogQuery(driver: "postgres" | "mysql"): string {
-  if (driver === "postgres") {
-    return (
-      "SELECT c.table_schema AS schema, c.table_name AS name, " +
-      "c.column_name AS column_name, c.data_type AS data_type, " +
-      "c.is_nullable AS is_nullable " +
-      "FROM information_schema.columns c " +
-      "JOIN information_schema.tables t " +
-      "ON t.table_schema = c.table_schema AND t.table_name = c.table_name " +
-      "WHERE c.table_schema NOT IN ('pg_catalog','information_schema') " +
-      "AND t.table_type = 'BASE TABLE' " +
-      "ORDER BY c.table_schema, c.table_name, c.ordinal_position"
-    );
-  }
-  return (
-    "SELECT table_schema AS `schema`, table_name AS `name`, " +
-    "column_name AS column_name, data_type AS data_type, " +
-    "is_nullable AS is_nullable " +
-    "FROM information_schema.columns " +
-    "WHERE table_schema = DATABASE() " +
-    "ORDER BY table_schema, table_name, ordinal_position"
-  );
+/**
+ * Load the table catalog for a session via the backend's loadCatalog hook.
+ * Returns an empty catalog if the backend doesn't support cataloging.
+ */
+export async function loadCatalog(
+  session: BackendSession,
+  loader: ((s: BackendSession) => Promise<Catalog>) | undefined,
+  driver: string
+): Promise<Catalog> {
+  if (!loader) return { driver, database: session.database, tables: [] };
+  return loader(session);
 }
 
 export function groupColumnsByTable(

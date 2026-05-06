@@ -1,18 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildPreStatements,
+  toBunSqlOptions,
+} from "../src/backends/bunSql.ts";
+import {
   isStatementComplete,
   quoteIdentMysql,
   quoteIdentPg,
   splitStatements,
-  toBunSqlOptions,
-} from "../src/sql.ts";
+} from "../src/backends/sqlDefaults.ts";
 
 describe("toBunSqlOptions", () => {
   test("postgres defaults: port 5432, hostname=localhost, no tls when sslmode missing", () => {
     const opts = toBunSqlOptions(
       { driver: "postgres", host: "db", user: "ro", database: "app" },
-      "secret"
+      "secret",
+      "postgres"
     );
     expect(opts).toEqual({
       adapter: "postgres",
@@ -27,7 +30,8 @@ describe("toBunSqlOptions", () => {
   test("mysql defaults to port 3306", () => {
     const opts = toBunSqlOptions(
       { driver: "mysql", host: "h", user: "u", database: "d" },
-      null
+      null,
+      "mysql"
     );
     expect(opts.port).toBe(3306);
     expect(opts.adapter).toBe("mysql");
@@ -35,41 +39,46 @@ describe("toBunSqlOptions", () => {
   });
 
   test("explicit port wins", () => {
-    const opts = toBunSqlOptions({ driver: "postgres", host: "h", port: 6543 }, null);
+    const opts = toBunSqlOptions(
+      { driver: "postgres", host: "h", port: 6543 },
+      null,
+      "postgres"
+    );
     expect(opts.port).toBe(6543);
   });
 
   test("postgres sslmode mapping", () => {
     expect(
-      toBunSqlOptions({ driver: "postgres", host: "h", sslmode: "disable" }, null).tls
+      toBunSqlOptions({ driver: "postgres", host: "h", sslmode: "disable" }, null, "postgres").tls
     ).toBe(false);
     expect(
-      toBunSqlOptions({ driver: "postgres", host: "h", sslmode: "require" }, null).tls
+      toBunSqlOptions({ driver: "postgres", host: "h", sslmode: "require" }, null, "postgres").tls
     ).toBe(true);
     expect(
-      toBunSqlOptions({ driver: "postgres", host: "h", sslmode: "prefer" }, null).tls
+      toBunSqlOptions({ driver: "postgres", host: "h", sslmode: "prefer" }, null, "postgres").tls
     ).toBe(true);
     expect(
-      toBunSqlOptions({ driver: "postgres", host: "h", sslmode: "verify-full" }, null).tls
+      toBunSqlOptions({ driver: "postgres", host: "h", sslmode: "verify-full" }, null, "postgres").tls
     ).toEqual({ rejectUnauthorized: true });
   });
 
   test("postgres sslmode allow → throws", () => {
     expect(() =>
-      toBunSqlOptions({ driver: "postgres", host: "h", sslmode: "allow" }, null)
+      toBunSqlOptions({ driver: "postgres", host: "h", sslmode: "allow" }, null, "postgres")
     ).toThrow(/allow.*not supported/);
   });
 
   test("postgres unknown sslmode → throws", () => {
     expect(() =>
-      toBunSqlOptions({ driver: "postgres", host: "h", sslmode: "wat" }, null)
+      toBunSqlOptions({ driver: "postgres", host: "h", sslmode: "wat" }, null, "postgres")
     ).toThrow(/unknown sslmode/);
   });
 
   test("mysql ignores sslmode silently (mysql tls is separate)", () => {
     const opts = toBunSqlOptions(
       { driver: "mysql", host: "h", sslmode: "require" },
-      null
+      null,
+      "mysql"
     );
     expect(opts.tls).toBeUndefined();
   });
@@ -78,71 +87,52 @@ describe("toBunSqlOptions", () => {
 describe("buildPreStatements", () => {
   test("postgres schema → SET search_path with quoted ident", () => {
     expect(
-      buildPreStatements(
-        { driver: "postgres", host: "h" },
-        { connection: "x", schema: "analytics" }
-      )
+      buildPreStatements("postgres", { connection: "x", schema: "analytics" })
     ).toEqual([`SET search_path TO "analytics"`]);
   });
 
   test("postgres search_path overrides schema and is verbatim", () => {
     expect(
-      buildPreStatements(
-        { driver: "postgres", host: "h" },
-        { connection: "x", schema: "ignored", search_path: "a, b, public" }
-      )
+      buildPreStatements("postgres", {
+        connection: "x",
+        schema: "ignored",
+        search_path: "a, b, public",
+      })
     ).toEqual([`SET search_path TO a, b, public`]);
   });
 
   test("postgres role becomes SET ROLE quoted", () => {
     expect(
-      buildPreStatements(
-        { driver: "postgres", host: "h" },
-        { connection: "x", role: "readonly" }
-      )
+      buildPreStatements("postgres", { connection: "x", role: "readonly" })
     ).toEqual([`SET ROLE "readonly"`]);
   });
 
   test("postgres schema + role together, in order", () => {
     expect(
-      buildPreStatements(
-        { driver: "postgres", host: "h" },
-        { connection: "x", schema: "analytics", role: "ro" }
-      )
+      buildPreStatements("postgres", { connection: "x", schema: "analytics", role: "ro" })
     ).toEqual([`SET search_path TO "analytics"`, `SET ROLE "ro"`]);
   });
 
   test("mysql schema → USE backtick-quoted", () => {
     expect(
-      buildPreStatements(
-        { driver: "mysql", host: "h" },
-        { connection: "x", schema: "analytics" }
-      )
+      buildPreStatements("mysql", { connection: "x", schema: "analytics" })
     ).toEqual(["USE `analytics`"]);
   });
 
   test("mysql role override → throws", () => {
-    expect(() =>
-      buildPreStatements(
-        { driver: "mysql", host: "h" },
-        { connection: "x", role: "ro" }
-      )
-    ).toThrow(/role.*postgres-only/);
+    expect(() => buildPreStatements("mysql", { connection: "x", role: "ro" })).toThrow(
+      /role.*postgres-only/
+    );
   });
 
   test("mysql search_path override → throws", () => {
     expect(() =>
-      buildPreStatements(
-        { driver: "mysql", host: "h" },
-        { connection: "x", search_path: "a" }
-      )
+      buildPreStatements("mysql", { connection: "x", search_path: "a" })
     ).toThrow(/search_path.*postgres-only/);
   });
 
   test("no overrides → empty list", () => {
-    expect(
-      buildPreStatements({ driver: "postgres", host: "h" }, { connection: "x" })
-    ).toEqual([]);
+    expect(buildPreStatements("postgres", { connection: "x" })).toEqual([]);
   });
 });
 
