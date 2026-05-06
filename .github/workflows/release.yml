@@ -30,9 +30,13 @@ jobs:
           - runner: ubuntu-latest
             target: bun-linux-arm64
             asset: dbenv-linux-arm64
-          - runner: macos-13
-            target: bun-darwin-x64
-            asset: dbenv-darwin-x64
+          # macos-13 (Intel) free-tier runners are scarce and routinely block
+          # releases for 30+ minutes. Apple Silicon is the dominant Mac dev
+          # platform; Intel Mac users can build from source in the meantime.
+          # Re-enable once the queue improves or we move off the free tier.
+          # - runner: macos-13
+          #   target: bun-darwin-x64
+          #   asset: dbenv-darwin-x64
           - runner: macos-14
             target: bun-darwin-arm64
             asset: dbenv-darwin-arm64

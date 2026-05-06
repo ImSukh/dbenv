@@ -32,6 +32,12 @@ case "$arch" in
   *) die "unsupported architecture: $arch" ;;
 esac
 
+# Intel Mac builds are temporarily disabled in CI (macos-13 free-tier queue).
+# Direct users to build from source until they're re-enabled.
+if [ "$os_name" = "darwin" ] && [ "$arch_name" = "x64" ]; then
+  die "darwin-x64 prebuilt binaries are temporarily unavailable. build from source: git clone https://github.com/${REPO}.git && cd dbenv && bun install && bun run build"
+fi
+
 asset="dbenv-${os_name}-${arch_name}"
 
 if [ "$VERSION" = "latest" ]; then
