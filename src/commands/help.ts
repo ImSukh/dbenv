@@ -13,13 +13,14 @@ SUBCOMMANDS:
   list                        list all connections
   current                     show the resolved connection for this directory
   test [name]                 run "select 1" against a connection
-  doctor                      check bun / keychain / config health
+  doctor                      check runtime / keychain / config health (and updates)
+  self-update                 download and replace the binary with the latest release
   init -                      emit shell completions (eval "$(dbenv init -)")
   help                        show this help
   version                     show version
 
 DRIVERS:
-  Supported: postgres, mysql (via Bun's built-in SQL drivers).
+  Supported: postgres, mysql (via Bun's built-in SQL drivers), bigquery (REST + gcloud auth).
 
 PASSWORDS:
   add/edit prompt interactively by default. For non-interactive use, pipe to:
@@ -29,6 +30,7 @@ PASSWORDS:
 GLOBAL FLAGS:
   -h, --help                  show help
   -V, --version               show version
+  --json                      emit query results / current as JSON
 
 ENVIRONMENT:
   DBENV_PASSWORD_<NAME>       override the keychain password for <NAME> (CI escape hatch)

@@ -12,13 +12,20 @@ import { runInit } from "./commands/init.ts";
 import { runHelp, HELP_TEXT } from "./commands/help.ts";
 import { runList } from "./commands/list.ts";
 import { runRemove } from "./commands/remove.ts";
+import { runSelfUpdate } from "./commands/self-update.ts";
 import { runTest } from "./commands/test.ts";
 import { runVersion } from "./commands/version.ts";
 
 async function main(): Promise<number> {
-  const args = Bun.argv.slice(2);
+  const rawArgs = Bun.argv.slice(2);
   const stdin = process.stdin;
   const stdinIsTty = stdin.isTTY === true;
+
+  // Peel the global --json flag so classify() doesn't reject it as "unknown".
+  // Subcommands that already accept --json (current, list) get it re-injected
+  // into their own args list below.
+  const jsonFlag = rawArgs.includes("--json");
+  const args = jsonFlag ? rawArgs.filter((a) => a !== "--json") : rawArgs;
 
   const c = classify({ args, stdinIsTty });
 
@@ -33,11 +40,14 @@ async function main(): Promise<number> {
     case "repl":
       return await runRepl();
     case "stdin":
-      return await runStdin();
+      return await runStdin({ json: jsonFlag });
     case "sql":
-      return await runSql(c.sql);
+      return await runSql(c.sql, { json: jsonFlag });
     case "subcommand":
-      return await dispatchSubcommand(c.name, c.args);
+      return await dispatchSubcommand(
+        c.name,
+        jsonFlag ? [...c.args, "--json"] : c.args
+      );
   }
 }
 
@@ -61,6 +71,8 @@ async function dispatchSubcommand(name: string, args: string[]): Promise<number>
       return await runTest(args);
     case "doctor":
       return await runDoctor(args);
+    case "self-update":
+      return await runSelfUpdate(args);
     case "help":
       return runHelp();
     case "version":
@@ -71,19 +83,19 @@ async function dispatchSubcommand(name: string, args: string[]): Promise<number>
   }
 }
 
-async function runSql(sql: string): Promise<number> {
+async function runSql(sql: string, opts: { json: boolean }): Promise<number> {
   const r = await resolveInteractive();
   const result = await r.backend.execute(r.conn, r.secret, r.overrides, sql);
-  process.stdout.write(renderResult(result));
+  process.stdout.write(renderResult(result, { json: opts.json }));
   return 0;
 }
 
-async function runStdin(): Promise<number> {
+async function runStdin(opts: { json: boolean }): Promise<number> {
   const r = await resolveInteractive();
   const script = await new Response(process.stdin as unknown as ReadableStream).text();
   if (script.trim().length === 0) return 0;
   const result = await r.backend.execute(r.conn, r.secret, r.overrides, script);
-  process.stdout.write(renderResult(result));
+  process.stdout.write(renderResult(result, { json: opts.json }));
   return 0;
 }
 

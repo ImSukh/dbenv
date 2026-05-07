@@ -38,6 +38,8 @@ export function rowCountFooter(n: number): string {
 
 export interface RenderOptions {
   maxColumnWidth?: number;
+  /** If true, emit `Result` as a single JSON object instead of an ASCII table. */
+  json?: boolean;
 }
 
 /**
@@ -46,6 +48,7 @@ export interface RenderOptions {
  * emit shape="documents" or "scalar".
  */
 export function renderResult(result: Result, options: RenderOptions = {}): string {
+  if (options.json) return renderJson(result);
   switch (result.shape) {
     case "rows":
       return renderTable(result.rows, result.columns, options);
@@ -58,6 +61,39 @@ export function renderResult(result: Result, options: RenderOptions = {}): strin
     case "empty":
       return rowCountFooter(0) + "\n";
   }
+}
+
+function renderJson(result: Result): string {
+  const out: Record<string, unknown> = {
+    columns: result.columns,
+    rows: result.rows,
+  };
+  if (result.documents !== undefined) out.documents = result.documents;
+  if (result.meta !== undefined && Object.keys(result.meta).length > 0) {
+    out.meta = result.meta;
+  }
+  return JSON.stringify(out, jsonReplacer) + "\n";
+}
+
+/**
+ * JSON.stringify replacer that handles types `JSON.stringify` doesn't natively
+ * cover but row decoders may emit: bigint → string (lossless), Date → ISO,
+ * Uint8Array/ArrayBuffer → base64, Map/Set → object/array.
+ */
+function jsonReplacer(_key: string, value: unknown): unknown {
+  if (typeof value === "bigint") return value.toString();
+  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Uint8Array) return Buffer.from(value).toString("base64");
+  if (value instanceof ArrayBuffer) {
+    return Buffer.from(new Uint8Array(value)).toString("base64");
+  }
+  if (value instanceof Map) {
+    const obj: Record<string, unknown> = {};
+    for (const [k, v] of value.entries()) obj[String(k)] = v;
+    return obj;
+  }
+  if (value instanceof Set) return [...value];
+  return value;
 }
 
 function renderDocuments(docs: ReadonlyArray<Record<string, unknown>>): string {

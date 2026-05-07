@@ -2,22 +2,41 @@ import { statSync } from "node:fs";
 import { tryGetBackend } from "../backends/registry.ts";
 import { loadConfig, configPath } from "../config.ts";
 import { parseFlags } from "../dispatch.ts";
+import {
+  compareVersions as cmpVer,
+  currentVersion,
+  fetchLatestTag,
+  isCompiledBinary,
+} from "../version-check.ts";
 
 const MIN_BUN = "1.2.21";
 
 export async function runDoctor(args: string[]): Promise<number> {
-  const { flags } = parseFlags(args, [{ name: "json", value: false }]);
+  const { flags } = parseFlags(args, [
+    { name: "json", value: false },
+    { name: "offline", value: false },
+  ]);
 
   let ok = true;
   const report: Record<string, unknown> = {};
 
+  // `bun build --compile` bundles dbenv's entry script into a virtual filesystem
+  // rooted at `/$bunfs/`, so `Bun.main` starts with that prefix in compiled mode.
+  // In that mode the Bun runtime is bundled into the dbenv binary itself — end
+  // users don't need to install Bun separately, so reporting it as a dependency
+  // is misleading. The version check only runs in source mode (bun run dev /
+  // bun run build) where Bun is a real prerequisite.
+  const isCompiled = isCompiledBinary();
   const bunV = Bun.version;
   report.bun_version = bunV;
-  if (compareVersions(bunV, MIN_BUN) < 0) {
+  report.compiled_binary = isCompiled;
+  if (isCompiled) {
+    line(`✓ dbenv (compiled binary, bundled bun ${bunV})`);
+  } else if (compareVersions(bunV, MIN_BUN) < 0) {
     ok = false;
     line(`✗ bun ${bunV} is below minimum ${MIN_BUN} (Bun.sql with mysql support)`);
   } else {
-    line(`✓ bun ${bunV}`);
+    line(`✓ bun ${bunV} (source mode)`);
   }
 
   const platform = process.platform;
@@ -89,6 +108,25 @@ export async function runDoctor(args: string[]): Promise<number> {
     }
   }
   if (Object.keys(backendChecks).length > 0) report.backends = backendChecks;
+
+  // Update check: compiled binary only, opt-out via --offline. Informational —
+  // being out of date isn't a failure.
+  const cur = currentVersion();
+  if (isCompiled && cur !== null && !flags.offline) {
+    try {
+      const latestTag = await fetchLatestTag(3000);
+      const latest = latestTag.replace(/^v/, "");
+      report.installed_version = cur;
+      report.latest_version = latest;
+      if (cmpVer(latest, cur) > 0) {
+        line(`! update available: ${latestTag} (current: v${cur}). run: dbenv self-update`);
+      } else {
+        line(`✓ up to date (v${cur})`);
+      }
+    } catch (e) {
+      line(`! could not check for updates: ${(e as Error).message}`);
+    }
+  }
 
   if (flags.json) {
     report.ok = ok;
