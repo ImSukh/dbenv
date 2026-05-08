@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { classifyContext, parseFromAliases } from "../src/completion.ts";
+import type { Catalog } from "../src/catalog.ts";
+import {
+  classifyContext,
+  parseFromAliases,
+  resolveColumnTable,
+} from "../src/completion.ts";
 import { formatMatchesGrid, longestCommonPrefix } from "../src/repl.ts";
 
 describe("classifyContext", () => {
@@ -147,6 +152,135 @@ describe("classifyContext", () => {
       identifier: "u",
       prefix: "em",
     });
+  });
+
+  test("schema-qualified column ref captures schema separately", () => {
+    expect(classifyContext("select analytics.events.id")).toEqual({
+      kind: "column",
+      identifier: "events",
+      schema: "analytics",
+      prefix: "id",
+    });
+  });
+
+  test("schema-qualified column ref with empty prefix", () => {
+    expect(classifyContext("select public.users.")).toEqual({
+      kind: "column",
+      identifier: "users",
+      schema: "public",
+      prefix: "",
+    });
+  });
+
+  test("non-qualified column ref omits schema field entirely", () => {
+    const ctx = classifyContext("select u.em") as {
+      kind: string;
+      schema?: string;
+    };
+    expect(ctx.kind).toBe("column");
+    expect(ctx.schema).toBeUndefined();
+  });
+});
+
+describe("resolveColumnTable", () => {
+  function mkCatalog(): Catalog {
+    return {
+      driver: "postgres",
+      database: "app",
+      tables: [
+        {
+          schema: "public",
+          name: "users",
+          qualified: "public.users",
+          columns: [
+            { name: "id", type: "int", nullable: false },
+            { name: "email", type: "text", nullable: false },
+          ],
+        },
+        {
+          schema: "analytics",
+          name: "users",
+          qualified: "analytics.users",
+          columns: [
+            { name: "id", type: "int", nullable: false },
+            { name: "session_count", type: "int", nullable: false },
+          ],
+        },
+        {
+          schema: "public",
+          name: "orders",
+          qualified: "public.orders",
+          columns: [{ name: "id", type: "int", nullable: false }],
+        },
+      ],
+    };
+  }
+
+  test("alias resolves to its FROM table (existing behavior)", () => {
+    const catalog = mkCatalog();
+    const ctx = { kind: "column" as const, identifier: "u", prefix: "em" };
+    const t = resolveColumnTable(ctx, "select u.em from public.users u", catalog);
+    expect(t?.qualified).toBe("public.users");
+  });
+
+  test("bare table name (no alias) with FROM resolves to that table", () => {
+    const catalog = mkCatalog();
+    const ctx = { kind: "column" as const, identifier: "users", prefix: "em" };
+    const t = resolveColumnTable(ctx, "select * from users where users.em", catalog);
+    expect(t?.qualified).toBe("public.users");
+  });
+
+  test("bare table name with no FROM still resolves via catalog bare-name lookup", () => {
+    const catalog = mkCatalog();
+    const ctx = { kind: "column" as const, identifier: "orders", prefix: "" };
+    const t = resolveColumnTable(ctx, "select orders.", catalog);
+    expect(t?.qualified).toBe("public.orders");
+  });
+
+  test("bare ambiguous name prefers public schema", () => {
+    const catalog = mkCatalog();
+    const ctx = { kind: "column" as const, identifier: "users", prefix: "" };
+    const t = resolveColumnTable(ctx, "select users.", catalog);
+    expect(t?.qualified).toBe("public.users");
+  });
+
+  test("schema-qualified ref disambiguates same-name tables across schemas", () => {
+    const catalog = mkCatalog();
+    const ctx = {
+      kind: "column" as const,
+      identifier: "users",
+      schema: "analytics",
+      prefix: "se",
+    };
+    const t = resolveColumnTable(
+      ctx,
+      "select analytics.users.se from analytics.users",
+      catalog
+    );
+    expect(t?.qualified).toBe("analytics.users");
+    expect(t?.columns.map((c) => c.name)).toContain("session_count");
+  });
+
+  test("unknown identifier returns undefined", () => {
+    const catalog = mkCatalog();
+    const ctx = { kind: "column" as const, identifier: "ghost", prefix: "" };
+    expect(resolveColumnTable(ctx, "select ghost.", catalog)).toBeUndefined();
+  });
+
+  test("schema-qualified ref where schema captured in FROM alias map", () => {
+    const catalog = mkCatalog();
+    const ctx = {
+      kind: "column" as const,
+      identifier: "users",
+      schema: "analytics",
+      prefix: "",
+    };
+    const t = resolveColumnTable(
+      ctx,
+      "select analytics.users. from analytics.users",
+      catalog
+    );
+    expect(t?.qualified).toBe("analytics.users");
   });
 });
 

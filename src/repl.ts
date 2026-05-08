@@ -1,8 +1,8 @@
 import * as readline from "node:readline";
 import { isStatementComplete, SQL_KEYWORDS } from "./backends/sqlDefaults.ts";
 import type { BackendSession } from "./backends/types.ts";
-import { type Catalog, findTableByRef, formatBanner } from "./catalog.ts";
-import { classifyContext, parseFromAliases } from "./completion.ts";
+import { type Catalog, formatBanner } from "./catalog.ts";
+import { classifyContext, resolveColumnTable } from "./completion.ts";
 import { renderResult } from "./format.ts";
 import { appendHistory, defaultHistoryPath, loadHistory } from "./history.ts";
 import { dispatchMeta, parseMetaCommand } from "./meta.ts";
@@ -84,9 +84,7 @@ export async function runReplLoop(resolved: ResolvedConnection): Promise<number>
     }
 
     if (ctx.kind === "column" && catalog.tables.length > 0) {
-      const aliases = parseFromAliases(fullBuffer);
-      const target = aliases.get(ctx.identifier.toLowerCase()) ?? ctx.identifier;
-      const table = findTableByRef(catalog, target);
+      const table = resolveColumnTable(ctx, fullBuffer, catalog);
       if (table) {
         const lower = ctx.prefix.toLowerCase();
         const hits = table.columns
